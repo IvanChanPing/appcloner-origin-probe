@@ -1,0 +1,69 @@
+name: appcloner-origin-probe
+on:
+  workflow_dispatch:
+    inputs:
+      api:
+        description: "AVD API level"
+        default: "30"
+      pkg:
+        description: "package to probe"
+        default: "com.applisto.appcloner"
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install instrumentation tools
+        run: pip install frida-tools
+      - name: Probe on emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ github.event.inputs.api }}
+          arch: x86_64
+          target: default
+          force-avd-creation: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          script: |
+            set -x
+            adb wait-for-device
+            adb root || true
+            sleep 5
+            adb wait-for-device
+            adb shell svc power stayon true || true
+            curl -fL -o original.apk "${{ secrets.APK_URL }}"
+            adb install -r --no-incremental original.apk || adb install -r original.apk
+            V=$(frida --version); echo "tool-version=$V"
+            adb shell getprop ro.product.cpu.abi
+            curl -fL -o fs.xz "https://github.com/frida/frida/releases/download/${V}/frida-server-${V}-android-x86_64.xz"
+            unxz fs.xz
+            adb push fs /data/local/tmp/fs0
+            adb shell "su 0 chmod 755 /data/local/tmp/fs0 || chmod 755 /data/local/tmp/fs0"
+            adb shell "su 0 /data/local/tmp/fs0 -l 0.0.0.0:51820 &" >/dev/null 2>&1 &
+            sleep 6
+            adb forward tcp:51820 tcp:51820
+            adb logcat -c || true
+            ( adb logcat -v time > logcat.txt 2>&1 & echo $! > logcat.pid )
+            timeout 120 frida -H 127.0.0.1:51820 -f "${{ github.event.inputs.pkg }}" -l hook/bypass-trace.js -o frida.out --runtime=v8 || true
+            sleep 3
+            kill "$(cat logcat.pid)" 2>/dev/null || true
+            echo "===== frida.out ====="; cat frida.out || true
+            echo "===== tombstones ====="; adb shell "su 0 ls -la /data/tombstones/ 2>/dev/null" || true
+            adb pull /data/tombstones ./tombstones 2>/dev/null || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: probe-output
+          path: |
+            frida.out
+            logcat.txt
+            tombstones/
+          if-no-files-found: ignore
