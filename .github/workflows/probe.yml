@@ -41,13 +41,12 @@ jobs:
             adb shell svc power stayon true || true
             curl -fL -o original.apk "${{ secrets.APK_URL }}"
             adb install -r --no-incremental original.apk || adb install -r original.apk
-            V=$(frida --version); echo "tool-version=$V"
             adb shell getprop ro.product.cpu.abi
-            curl -fL -o fs.xz "https://github.com/frida/frida/releases/download/${V}/frida-server-${V}-android-x86_64.xz"
+            V=$(frida --version); echo "tool-version=$V"; curl -fL -o fs.xz "https://github.com/frida/frida/releases/download/${V}/frida-server-${V}-android-x86_64.xz"
             unxz fs.xz
             adb push fs /data/local/tmp/fs0
             adb shell "su 0 chmod 755 /data/local/tmp/fs0 || chmod 755 /data/local/tmp/fs0"
-            adb shell "su 0 /data/local/tmp/fs0 -l 0.0.0.0:51820 &" >/dev/null 2>&1 &
+            adb shell '( /data/local/tmp/fs0 -l 0.0.0.0:51820 || su 0 /data/local/tmp/fs0 -l 0.0.0.0:51820 ) >/dev/null 2>&1 &' &
             sleep 6
             adb forward tcp:51820 tcp:51820
             adb logcat -c || true
