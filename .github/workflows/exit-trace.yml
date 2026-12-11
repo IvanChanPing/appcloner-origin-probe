@@ -39,7 +39,8 @@ jobs:
             set -x
             adb wait-for-device; adb root || true; sleep 5; adb wait-for-device
             adb shell svc power stayon true || true
-            curl -fL -o clone.apk "${{ github.event.inputs.apk_url }}"
+            adb shell setenforce 0 || adb shell su 0 setenforce 0 || true
+            adb shell getenforce || true "${{ github.event.inputs.apk_url }}"
             ls -la clone.apk
             adb install -r -g --no-incremental clone.apk || adb install -r clone.apk
             adb shell getprop ro.product.cpu.abi
@@ -53,6 +54,7 @@ jobs:
             sleep 3; kill "$(cat logcat.pid)" 2>/dev/null || true
             echo "===== EXIT-INFO ====="; adb shell dumpsys activity exit-info "${{ github.event.inputs.pkg }}" 2>/dev/null | head -40 || true
             echo "===== frida.out ====="; cat frida.out || true
+            echo "===== tombstone (root cat) ====="; adb shell "su 0 sh -c 'cat /data/tombstones/tombstone_* 2>/dev/null'" > tombstone.txt 2>/dev/null; adb shell "su 0 ls -la /data/tombstones/" || true; wc -l tombstone.txt || true
             adb pull /data/tombstones ./tombstones 2>/dev/null || true
       - uses: actions/upload-artifact@v4
         if: always()
@@ -61,5 +63,6 @@ jobs:
           path: |
             frida.out
             logcat.txt
+            tombstone.txt
             tombstones/
           if-no-files-found: ignore
