@@ -19,6 +19,12 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 
+# Three observed startup windows (StartActivity, MainActivity, onboarding) may
+# each overlap AOSP dump's ten-second idle budget. Null roots are transitional
+# within this window; successful dump publication is still required before use.
+UI_TRANSITION_WINDOW_SECONDS = 30
+
+
 def select_control(tree, selector, package):
     """Purpose: resolve one exact visible control from an observed hierarchy.
     Invocation: each requested tap after a fresh snapshot. Contract: one exact
@@ -98,17 +104,43 @@ class Diagnostic:
 
     def snapshot(self, label):
         """Purpose: observe the rendered screen, hierarchy and authoritative PID.
-        Invocation: startup and after every action. Contract: UI Automator waits
-        for idle internally; a missing/invalid hierarchy fails with logs retained.
-        Verification: hierarchy is parsed only after a successful dump/readback.
+        Invocation: startup and after every action. Contract: UI Automator's
+        null-root/idle-timeout results are transitional within the named window.
+        Require its publication marker and a unique fresh path before reading;
+        never act on an older dump after its zero-status early-return path.
+        Retain the pre-dump image separately and refresh the paired screenshot
+        after publication so a startup image cannot masquerade as the later UI.
+        Verification: recorded null-root-to-published-dump contract replay and
+        CI screenshots; a malformed published hierarchy still fails explicitly.
         """
         image = subprocess.run(["adb", "exec-out", "screencap", "-p"],
                                capture_output=True, timeout=30, check=True).stdout
-        (self.directory / (label + ".png")).write_bytes(image)
-        remote = "/data/local/tmp/manager-ui.xml"
-        self.run("adb", "shell", "uiautomator", "dump", remote)
+        (self.directory / (label + "-before-dump.png")).write_bytes(image)
+        deadline = time.monotonic() + UI_TRANSITION_WINDOW_SECONDS
+        attempt = 0
+        while True:
+            remote = f"/data/local/tmp/manager-ui-{label}-{attempt}.xml"
+            output = self.run("adb", "shell", "uiautomator", "dump", remote)
+            if "dumped to: " + remote in output:
+                break
+            error = self.commands[-1]["stderr"]
+            if not any(message in error for message in (
+                "null root node returned by UiTestAutomationBridge",
+                "could not get idle state",
+            )):
+                raise RuntimeError("UI Automator returned without publishing a hierarchy")
+            # Retain authority observations during the transition; each following
+            # dump performs AOSP's own blocking idle wait, with no sleep loop.
+            self.run("adb", "shell", "dumpsys", "activity", "activities", check=False)
+            self.run("adb", "shell", "pidof", self.package, check=False)
+            if time.monotonic() >= deadline:
+                raise RuntimeError("No UI hierarchy published within the startup transition window")
+            attempt += 1
         xml = self.run("adb", "shell", "cat", remote)
         (self.directory / (label + ".xml")).write_text(xml)
+        image = subprocess.run(["adb", "exec-out", "screencap", "-p"],
+                               capture_output=True, timeout=30, check=True).stdout
+        (self.directory / (label + ".png")).write_bytes(image)
         activity = self.run("adb", "shell", "dumpsys", "activity", "activities")
         (self.directory / (label + "-activities.txt")).write_text(activity)
         pid = self.run("adb", "shell", "pidof", self.package, check=False).strip()
