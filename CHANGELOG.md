@@ -9,3 +9,5 @@
 - 2026-12-12 16:26 — Let UI diagnostics answer explicitly selected notification permission controls after retained-data upgrades; preserve app-only defaults and strict manager checks. Captured XML and host routing/static checks passed.
 
 - 2026-12-12 16:40 — Add explicit visible-target taps for enabled selected coachmark targets and captured XML regressions; run 11 selector tests before emulator. Host checks pass; real coachmark/clone flow still requires the approved GitHub run.
+
+- 2026-12-12 17:27 — Allow exact text/resource-id/content-desc conjunctions in manager UI tests; retain actual duplicate Apps fixture and 16 passing captured-fixture regression tests. Existing enabled/package/ambiguity/clickable gates preserved. New selector has not run in emulator; cloning coverage remains incomplete.

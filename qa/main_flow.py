@@ -27,8 +27,10 @@ UI_TRANSITION_WINDOW_SECONDS = 30
 
 def select_control(tree, selector, package, allow_absent=False):
     """Purpose: resolve one exact visible control from an observed hierarchy.
-    Invocation: each requested tap after a fresh snapshot. Contract: one exact
-    attribute, one enabled match in its owner, and a clickable node/ancestor.
+    Invocation: each requested tap after a fresh snapshot. Contract: all supplied
+    exact attributes must match one enabled node in its owner, followed by a
+    clickable node/ancestor. Combine text/resource-id/content-desc as with
+    UiAutomator BySelector; never choose the first of several matches.
     Default to the app; only explicit canonical permission allow/deny resource
     IDs select the Google permission controller observed on the CI image.
     No permission choice is implicit and no other system control is admitted.
@@ -38,10 +40,13 @@ def select_control(tree, selector, package, allow_absent=False):
     Only allow_absent returns None for zero matches during a bounded wait;
     ambiguous or malformed controls still fail before any tap.
     Verification: captured startup, terms and notification permission XML
-    plus the Home coachmark exercise admission and wrong-owner/ambiguity gates.
+    plus the Home/Apps coachmarks exercise admission and wrong-owner/ambiguity
+    gates. The Apps navigation tab combines its description and resource ID.
     Visual: the highlighted Home tab is bottom-left; its selected underlying
     node is not clickable. Explicit taps use its current bounds; the following
-    screenshot establishes the actual overlay response.
+    screenshot establishes the actual overlay response. Apps is the grid icon
+    immediately to its right; the Home card's separate Apps control lacks that
+    navigation tab's resource ID.
     """
     if not isinstance(selector, dict):
         raise ValueError("A tap requires an exact selector object")
@@ -49,13 +54,12 @@ def select_control(tree, selector, package, allow_absent=False):
     if "tap-visible" in selector and tap_visible is not True:
         raise ValueError("tap-visible must be explicitly true")
     selector = {key: value for key, value in selector.items() if key != "tap-visible"}
-    if len(selector) != 1 or not set(selector) <= {"text", "resource-id", "content-desc"}:
-        raise ValueError("A tap requires exactly one supported exact selector")
-    key, value = next(iter(selector.items()))
-    if not isinstance(value, str) or not value:
-        raise ValueError("Selector value must be a nonempty string")
+    if not selector or not set(selector) <= {"text", "resource-id", "content-desc"}:
+        raise ValueError("A tap requires supported exact selector attributes")
+    if any(not isinstance(value, str) or not value for value in selector.values()):
+        raise ValueError("Selector values must be nonempty strings")
     control_package = package
-    if key == "resource-id" and value in {
+    if selector.get("resource-id") in {
         "com.android.permissioncontroller:id/permission_allow_button",
         "com.android.permissioncontroller:id/permission_deny_button",
     }:
@@ -63,7 +67,8 @@ def select_control(tree, selector, package, allow_absent=False):
     if tap_visible and control_package != package:
         raise ValueError("Visible-target taps are restricted to the app")
     parents = {child: parent for parent in tree.iter() for child in parent}
-    matches = [node for node in tree.iter("node") if node.get(key) == value
+    matches = [node for node in tree.iter("node")
+               if all(node.get(key) == value for key, value in selector.items())
                and node.get("enabled") == "true" and node.get("package") == control_package]
     if not matches and allow_absent:
         return None

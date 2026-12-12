@@ -1,7 +1,8 @@
 """Purpose: guard exact UI selection with real emulator hierarchy captures.
 Invocation: python3 -B -m unittest discover -s qa -p 'test_main_flow.py'.
 Contract: fixtures are unchanged XML from api35-retained-upgrade (Home and
-notifications) and api35-selector-ready (terms). No ADB or app-state mutations.
+notifications), api35-selector-ready (terms), and api35-approved-upgrade (Apps).
+No ADB or app-state mutations.
 Verification: exercises the real selector; an Android run must separately
 establish that a physical tap advances the coachmark or creates a clone.
 """
@@ -20,10 +21,11 @@ PERMISSION = "com.android.permissioncontroller:id/permission_"
 
 
 class CapturedSelectionTest(unittest.TestCase):
-    """Purpose: cover the captured Home coachmark and existing strict controls.
+    """Purpose: cover captured Home/Apps coachmarks and existing strict controls.
     Invocation: unittest discovery. Contract: each case parses its own complete
     captured hierarchy; negative variants mutate only that in-memory tree.
-    Verification: defaults, explicit bounds, malformed and ambiguous controls.
+    Verification: defaults, conjunction, explicit bounds, malformed and ambiguous
+    controls. Apps selects the bottom grid icon, not the Home card's Apps button.
     """
 
     def tree(self, name):
@@ -54,7 +56,7 @@ class CapturedSelectionTest(unittest.TestCase):
                 select_control(self.tree("home.xml"),
                                {"content-desc": "Home", "tap-visible": value}, APP)
 
-    def test_visible_mode_still_requires_one_exact_attribute(self):
+    def test_visible_mode_requires_supported_nonempty_attributes(self):
         for selector in ({"tap-visible": True},
                          {"content-desc": "Home", "text": "", "tap-visible": True},
                          {"x": 27, "tap-visible": True}):
@@ -95,6 +97,48 @@ class CapturedSelectionTest(unittest.TestCase):
     def test_existing_terms_button_is_unchanged(self):
         self.assertEqual(select_control(self.tree("terms.xml"), {"text": "I agree"}, APP),
                          (241, 426))
+
+    def test_compound_apps_selector_disambiguates_navigation_tab(self):
+        tree = self.tree("apps.xml")
+        with self.assertRaises(ValueError):
+            select_control(tree, {"content-desc": "Apps"}, APP)
+        selector = {"content-desc": "Apps", "resource-id": APP + ":id/p"}
+        original = dict(selector)
+        self.assertEqual(select_control(tree, selector, APP), (81, 588))
+        self.assertEqual(selector, original)
+        selector["tap-visible"] = True
+        self.assertEqual(select_control(tree, selector, APP), (81, 588))
+
+    def test_compound_selector_requires_every_attribute(self):
+        selector = {"content-desc": "Apps", "text": "Home"}
+        self.assertIsNone(select_control(self.tree("apps.xml"), selector, APP,
+                                         allow_absent=True))
+        with self.assertRaises(ValueError):
+            select_control(self.tree("apps.xml"), selector, APP)
+
+    def test_compound_selector_still_rejects_duplicate_targets(self):
+        tree = self.tree("apps.xml")
+        target = next(node for node in tree.iter("node")
+                      if node.get("content-desc") == "Apps"
+                      and node.get("resource-id") == APP + ":id/p")
+        tree.append(copy.deepcopy(target))
+        with self.assertRaises(ValueError):
+            select_control(tree, {"content-desc": "Apps", "resource-id": APP + ":id/p"}, APP)
+
+    def test_compound_selector_validates_all_values(self):
+        for value in ("", None, False, 1, ["Apps"]):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                select_control(self.tree("apps.xml"),
+                               {"content-desc": "Apps", "resource-id": value}, APP)
+
+    def test_compound_permission_selector_keeps_owner_and_conjunction(self):
+        tree = self.tree("notifications.xml")
+        resource = PERMISSION + "deny_button"
+        target = next(node for node in tree.iter("node") if node.get("resource-id") == resource)
+        selector = {"resource-id": resource, "text": target.get("text")}
+        self.assertEqual(select_control(tree, selector, APP), (160, 411))
+        selector["text"] = "different permission choice"
+        self.assertIsNone(select_control(tree, selector, APP, allow_absent=True))
 
 
 if __name__ == "__main__":
