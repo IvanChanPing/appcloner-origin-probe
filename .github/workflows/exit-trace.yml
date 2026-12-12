@@ -26,10 +26,15 @@ on:
       ui_actions:
         description: "JSON array of exact UI selectors to tap; empty means inspection only"
         default: "[]"
+      upgrade_ui_actions:
+        description: "Exact UI selectors after the retained-data upgrade; requires previous_url"
+        default: "[]"
 jobs:
   # Purpose: capture the real manager UI before and after an optional upgrade.
   # Invocation: workflow_dispatch ui_flow=true; inputs enter Python via env only.
   # Contract: ordinary input taps, no app preference edits or result suppression.
+  # First-install and upgrade actions are separate; explicit canonical permission
+  # button resource IDs can answer system dialogs through the same visible UI.
   # Verification: artifacts/summary.json states the actual achieved coverage.
   ui:
     if: ${{ inputs.ui_flow }}
@@ -51,6 +56,7 @@ jobs:
           PREVIOUS_URL: ${{ inputs.previous_url }}
           APP_PACKAGE: ${{ inputs.pkg }}
           UI_ACTIONS: ${{ inputs.ui_actions }}
+          UPGRADE_UI_ACTIONS: ${{ inputs.upgrade_ui_actions }}
         with:
           api-level: ${{ inputs.api }}
           arch: x86_64

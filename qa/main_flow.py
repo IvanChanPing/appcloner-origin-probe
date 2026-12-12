@@ -28,28 +28,38 @@ UI_TRANSITION_WINDOW_SECONDS = 30
 def select_control(tree, selector, package, allow_absent=False):
     """Purpose: resolve one exact visible control from an observed hierarchy.
     Invocation: each requested tap after a fresh snapshot. Contract: one exact
-    attribute, one enabled match in the app, and a clickable node/ancestor.
+    attribute, one enabled match in its owner, and a clickable node/ancestor.
+    Default to the app; only explicit canonical permission allow/deny resource
+    IDs select the Google permission controller observed on the CI image.
+    No permission choice is implicit and no other system control is admitted.
     Only allow_absent returns None for zero matches during a bounded wait;
     ambiguous or malformed controls still fail before any tap.
-    Verification: captured startup and terms hierarchies exercise admission.
+    Verification: captured startup, terms and notification permission XML
+    exercise admission and preserve wrong-owner/ambiguous-control rejection.
     """
     if len(selector) != 1 or not set(selector) <= {"text", "resource-id", "content-desc"}:
         raise ValueError("A tap requires exactly one supported exact selector")
     key, value = next(iter(selector.items()))
     if not isinstance(value, str) or not value:
         raise ValueError("Selector value must be a nonempty string")
+    control_package = package
+    if key == "resource-id" and value in {
+        "com.android.permissioncontroller:id/permission_allow_button",
+        "com.android.permissioncontroller:id/permission_deny_button",
+    }:
+        control_package = "com.google.android.permissioncontroller"
     parents = {child: parent for parent in tree.iter() for child in parent}
     matches = [node for node in tree.iter("node") if node.get(key) == value
-               and node.get("enabled") == "true" and node.get("package") == package]
+               and node.get("enabled") == "true" and node.get("package") == control_package]
     if not matches and allow_absent:
         return None
     if len(matches) != 1:
-        raise ValueError(f"Expected one enabled app control for {selector}; got {len(matches)}")
+        raise ValueError(f"Expected one enabled control for {selector}; got {len(matches)}")
     node = matches[0]
     while node.get("clickable") != "true" and node in parents:
         node = parents[node]
-    if node.get("clickable") != "true" or node.get("package") != package:
-        raise ValueError("Selected element has no clickable app owner")
+    if node.get("clickable") != "true" or node.get("package") != control_package:
+        raise ValueError("Selected element has no clickable matching owner")
     bounds = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.get("bounds", ""))
     if not bounds:
         raise ValueError("Control bounds are missing")
@@ -159,6 +169,8 @@ class Diagnostic:
         """Purpose: follow only exact UI controls requested for this test phase.
         Invocation: fresh install, then upgraded install. Contract: no guessed
         coordinates or preference writes; zero actions cannot claim UI success.
+        Explicit permission-button resource IDs use the same unique observed
+        bounds path as app controls; system dialogs never count as a manager.
         A published hierarchy can precede its controls: observe fresh snapshots
         within the existing startup window until the exact selector is present.
         Never retry ambiguous/malformed controls or declare absence an app exit.
@@ -212,19 +224,26 @@ def main():
     """Purpose: test a candidate through real UI and an optional retained-data update.
     Invocation: environment provided by the workflow. Contract: package syntax
     validated before ADB; baseline/candidate installation uses install -r and
-    neither clears app data. Errors retain diagnostics and fail the workflow.
+    neither clears app data. UI_ACTIONS applies to the first install only;
+    UPGRADE_UI_ACTIONS applies after its retained-data update and requires a
+    previous APK. Both lists are bounded independently; empty upgrade actions
+    preserve inspection-only behavior. Errors retain diagnostics and fail.
     Verification: artifact summary records each phase and exact APK identity.
     """
     package = os.environ.get("APP_PACKAGE", "com.applisto.appclonez")
     if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+", package):
         raise ValueError("Invalid Android package name")
     actions = json.loads(os.environ.get("UI_ACTIONS", "[]"))
-    if not isinstance(actions, list) or len(actions) > 20:
-        raise ValueError("UI_ACTIONS must be a bounded JSON list")
+    upgrade_actions = json.loads(os.environ.get("UPGRADE_UI_ACTIONS", "[]"))
+    for name, sequence in (("UI_ACTIONS", actions), ("UPGRADE_UI_ACTIONS", upgrade_actions)):
+        if not isinstance(sequence, list) or len(sequence) > 20:
+            raise ValueError(name + " must be a bounded JSON list")
+    if upgrade_actions and not os.environ.get("PREVIOUS_URL", ""):
+        raise ValueError("UPGRADE_UI_ACTIONS requires a previous APK")
     directory = Path("artifacts")
     directory.mkdir()
     diagnostic = Diagnostic(directory, package)
-    summary = {"package": package, "coverage": "inspection-only" if not actions else "manager-ui",
+    summary = {"package": package, "coverage": "manager-ui" if actions or upgrade_actions else "inspection-only",
                "cloning_verified": False, "phases": []}
     try:
         diagnostic.run("adb", "wait-for-device")
@@ -237,7 +256,7 @@ def main():
             apk = Path(label + ".apk")
             identity = diagnostic.download(url, apk)
             diagnostic.run("adb", "install", "-r", "--no-incremental", str(apk))
-            phase_actions = actions if index == 0 else []
+            phase_actions = actions if index == 0 else upgrade_actions
             result = diagnostic.navigate(label, phase_actions)
             if previous and index == 1 and not result["manager_observed"]:
                 raise RuntimeError("Upgrade did not retain a live manager screen")

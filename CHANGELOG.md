@@ -5,3 +5,5 @@
 - 2026-12-12 14:21 — Handle transient accessibility roots in CI snapshots: require fresh successful XML publication before paired screenshot; preserve bounded PID/activity evidence. Parent actual-output replay, deadline/unknown-output rejection, AST/order and diff checks passed; new CI execution pending.
 
 - 2026-12-12 14:28 — Wait for exact controls across startup transitions before tapping. Retain every observation and fail on ambiguous selectors; captured transient and terms XML checks and Python AST passed.
+
+- 2026-12-12 16:26 — Let UI diagnostics answer explicitly selected notification permission controls after retained-data upgrades; preserve app-only defaults and strict manager checks. Captured XML and host routing/static checks passed.
