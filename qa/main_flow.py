@@ -25,11 +25,13 @@ import xml.etree.ElementTree as ET
 UI_TRANSITION_WINDOW_SECONDS = 30
 
 
-def select_control(tree, selector, package):
+def select_control(tree, selector, package, allow_absent=False):
     """Purpose: resolve one exact visible control from an observed hierarchy.
     Invocation: each requested tap after a fresh snapshot. Contract: one exact
     attribute, one enabled match in the app, and a clickable node/ancestor.
-    Verification: unique-match, package, bounds and ancestor checks precede tap.
+    Only allow_absent returns None for zero matches during a bounded wait;
+    ambiguous or malformed controls still fail before any tap.
+    Verification: captured startup and terms hierarchies exercise admission.
     """
     if len(selector) != 1 or not set(selector) <= {"text", "resource-id", "content-desc"}:
         raise ValueError("A tap requires exactly one supported exact selector")
@@ -39,6 +41,8 @@ def select_control(tree, selector, package):
     parents = {child: parent for parent in tree.iter() for child in parent}
     matches = [node for node in tree.iter("node") if node.get(key) == value
                and node.get("enabled") == "true" and node.get("package") == package]
+    if not matches and allow_absent:
+        return None
     if len(matches) != 1:
         raise ValueError(f"Expected one enabled app control for {selector}; got {len(matches)}")
     node = matches[0]
@@ -155,13 +159,26 @@ class Diagnostic:
         """Purpose: follow only exact UI controls requested for this test phase.
         Invocation: fresh install, then upgraded install. Contract: no guessed
         coordinates or preference writes; zero actions cannot claim UI success.
-        Verification: fresh tree per tap and terminal resumed activity/PID check.
+        A published hierarchy can precede its controls: observe fresh snapshots
+        within the existing startup window until the exact selector is present.
+        Never retry ambiguous/malformed controls or declare absence an app exit.
+        Verification: CI retains every selector-wait tree and the terminal
+        resumed activity/PID check; no action is skipped to pass the sequence.
         """
         self.run("adb", "shell", "am", "start", "-W", "-n",
                  self.package + "/com.applisto.appcloner.activity.StartActivity")
         tree, activity, pid = self.snapshot(label + "-start")
         for index, selector in enumerate(actions):
-            x, y = select_control(tree, selector, self.package)
+            deadline = time.monotonic() + UI_TRANSITION_WINDOW_SECONDS
+            attempt = 0
+            control = select_control(tree, selector, self.package, allow_absent=True)
+            while control is None:
+                if time.monotonic() >= deadline:
+                    raise RuntimeError(f"Requested control did not appear: {selector}")
+                tree, activity, pid = self.snapshot(label + f"-wait-{index}-{attempt}")
+                control = select_control(tree, selector, self.package, allow_absent=True)
+                attempt += 1
+            x, y = control
             self.run("adb", "shell", "input", "tap", str(x), str(y))
             tree, activity, pid = self.snapshot(label + f"-tap-{index}")
         # A trace capture is useful observation while the actual startup settles.
