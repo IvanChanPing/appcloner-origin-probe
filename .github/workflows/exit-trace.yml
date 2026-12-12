@@ -11,8 +11,62 @@ on:
       trace_seconds:
         description: "how long to trace under frida"
         default: "90"
+      ui_flow:
+        description: "Use the UI and upgrade diagnostic instead of the legacy exit tracer"
+        type: boolean
+        default: false
+      api:
+        description: "Android API for the UI diagnostic"
+        type: choice
+        options: ["30", "35"]
+        default: "35"
+      previous_url:
+        description: "Optional previous APK to navigate before upgrading without clearing data"
+        default: ""
+      ui_actions:
+        description: "JSON array of exact UI selectors to tap; empty means inspection only"
+        default: "[]"
 jobs:
+  # Purpose: capture the real manager UI before and after an optional upgrade.
+  # Invocation: workflow_dispatch ui_flow=true; inputs enter Python via env only.
+  # Contract: ordinary input taps, no app preference edits or result suppression.
+  # Verification: artifacts/summary.json states the actual achieved coverage.
+  ui:
+    if: ${{ inputs.ui_flow }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Exercise manager UI
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          APK_URL: ${{ inputs.apk_url }}
+          PREVIOUS_URL: ${{ inputs.previous_url }}
+          APP_PACKAGE: ${{ inputs.pkg }}
+          UI_ACTIONS: ${{ inputs.ui_actions }}
+        with:
+          api-level: ${{ inputs.api }}
+          arch: x86_64
+          target: google_apis
+          force-avd-creation: true
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader -no-snapshot -noaudio -no-boot-anim -camera-back none -feature -Vulkan
+          script: python3 qa/main_flow.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: manager-ui-output
+          path: artifacts/
+          if-no-files-found: error
   trace:
+    if: ${{ !inputs.ui_flow }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
