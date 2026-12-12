@@ -144,8 +144,12 @@ class Diagnostic:
         never act on an older dump after its zero-status early-return path.
         Retain the pre-dump image separately and refresh the paired screenshot
         after publication so a startup image cannot masquerade as the later UI.
+        A recognized null-root/idle-timeout also retains a fresh transition
+        frame before checking the deadline. These frames are observations only;
+        they never authorize a tap or replace a missing published hierarchy.
         Verification: recorded null-root-to-published-dump contract replay and
-        CI screenshots; a malformed published hierarchy still fails explicitly.
+        deadline capture replay; CI uploads include terminal transition frames.
+        A malformed published hierarchy still fails explicitly.
         """
         image = subprocess.run(["adb", "exec-out", "screencap", "-p"],
                                capture_output=True, timeout=30, check=True).stdout
@@ -167,6 +171,9 @@ class Diagnostic:
             # dump performs AOSP's own blocking idle wait, with no sleep loop.
             self.run("adb", "shell", "dumpsys", "activity", "activities", check=False)
             self.run("adb", "shell", "pidof", self.package, check=False)
+            image = subprocess.run(["adb", "exec-out", "screencap", "-p"],
+                                   capture_output=True, timeout=30, check=True).stdout
+            (self.directory / f"{label}-transition-{attempt}.png").write_bytes(image)
             if time.monotonic() >= deadline:
                 raise RuntimeError("No UI hierarchy published within the startup transition window")
             attempt += 1

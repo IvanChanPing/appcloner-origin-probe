@@ -11,3 +11,5 @@
 - 2026-12-12 16:40 — Add explicit visible-target taps for enabled selected coachmark targets and captured XML regressions; run 11 selector tests before emulator. Host checks pass; real coachmark/clone flow still requires the approved GitHub run.
 
 - 2026-12-12 17:27 — Allow exact text/resource-id/content-desc conjunctions in manager UI tests; retain actual duplicate Apps fixture and 16 passing captured-fixture regression tests. Existing enabled/package/ambiguity/clickable gates preserved. New selector has not run in emulator; cloning coverage remains incomplete.
+
+- 2026-12-12 21:20 — Save fresh screenshots during recognized null-root/idle capture failures; keep original deadline and XML admission;17 host tests pass.

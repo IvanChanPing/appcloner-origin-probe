@@ -9,10 +9,13 @@ establish that a physical tap advances the coachmark or creates a clone.
 
 import copy
 from pathlib import Path
+import subprocess
+import tempfile
 import unittest
+from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
-from main_flow import select_control
+from main_flow import Diagnostic, select_control
 
 
 FIXTURES = Path(__file__).with_name("fixtures")
@@ -139,6 +142,49 @@ class CapturedSelectionTest(unittest.TestCase):
         self.assertEqual(select_control(tree, selector, APP), (160, 411))
         selector["text"] = "different permission choice"
         self.assertIsNone(select_control(tree, selector, APP, allow_absent=True))
+
+
+class SnapshotTransitionTest(unittest.TestCase):
+    """Purpose: retain a current frame when a real null-root dump cannot publish.
+    Invocation: the existing CI unittest discovery. Contract: exercise the real
+    snapshot/run chain with run49026720198's zero-status/null-root response and
+    live PID/activity; only subprocess results and monotonic time are replayed.
+    Verification: timeout still propagates, no unpublished XML is read, and a
+    separately named frame survives after the final failed observation.
+    """
+
+    def test_null_root_deadline_retains_fresh_frame_without_accepting_xml(self):
+        calls = []
+        frames = iter((b"before-dump", b"after-null-root"))
+
+        def replay(arguments, **kwargs):
+            arguments = list(arguments)
+            calls.append(arguments)
+            error = b""
+            if arguments == ["adb", "exec-out", "screencap", "-p"]:
+                output = next(frames)
+            elif arguments[1:4] == ["shell", "uiautomator", "dump"]:
+                output = b""
+                error = b"ERROR: null root node returned by UiTestAutomationBridge.\n"
+            elif arguments[1:4] == ["shell", "dumpsys", "activity"]:
+                output = b"topResumedActivity=com.applisto.appclonez/com.applisto.appcloner.activity.MainActivity"
+            elif arguments[1:3] == ["shell", "pidof"]:
+                output = b"4572\n"
+            else:
+                raise AssertionError(arguments)
+            return subprocess.CompletedProcess(arguments, 0, output, error)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            with patch("main_flow.subprocess.run", side_effect=replay), patch(
+                    "main_flow.time.monotonic", side_effect=(0, 31)):
+                with self.assertRaisesRegex(RuntimeError, "No UI hierarchy published"):
+                    Diagnostic(directory, APP).snapshot("clone")
+            self.assertEqual((directory / "clone-before-dump.png").read_bytes(), b"before-dump")
+            self.assertEqual((directory / "clone-transition-0.png").read_bytes(), b"after-null-root")
+            self.assertFalse((directory / "clone.xml").exists())
+            self.assertFalse((directory / "clone.png").exists())
+            self.assertFalse(any(arguments[1:3] == ["shell", "cat"] for arguments in calls))
 
 
 if __name__ == "__main__":
