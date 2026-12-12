@@ -32,11 +32,23 @@ def select_control(tree, selector, package, allow_absent=False):
     Default to the app; only explicit canonical permission allow/deny resource
     IDs select the Google permission controller observed on the CI image.
     No permission choice is implicit and no other system control is admitted.
+    Explicit tap-visible=true instead taps the selected app node's own bounds,
+    matching UiObject2.click for an enabled selected tab under a coachmark.
+    It never selects system controls or changes the default clickable rule.
     Only allow_absent returns None for zero matches during a bounded wait;
     ambiguous or malformed controls still fail before any tap.
     Verification: captured startup, terms and notification permission XML
-    exercise admission and preserve wrong-owner/ambiguous-control rejection.
+    plus the Home coachmark exercise admission and wrong-owner/ambiguity gates.
+    Visual: the highlighted Home tab is bottom-left; its selected underlying
+    node is not clickable. Explicit taps use its current bounds; the following
+    screenshot establishes the actual overlay response.
     """
+    if not isinstance(selector, dict):
+        raise ValueError("A tap requires an exact selector object")
+    tap_visible = selector.get("tap-visible", False)
+    if "tap-visible" in selector and tap_visible is not True:
+        raise ValueError("tap-visible must be explicitly true")
+    selector = {key: value for key, value in selector.items() if key != "tap-visible"}
     if len(selector) != 1 or not set(selector) <= {"text", "resource-id", "content-desc"}:
         raise ValueError("A tap requires exactly one supported exact selector")
     key, value = next(iter(selector.items()))
@@ -48,6 +60,8 @@ def select_control(tree, selector, package, allow_absent=False):
         "com.android.permissioncontroller:id/permission_deny_button",
     }:
         control_package = "com.google.android.permissioncontroller"
+    if tap_visible and control_package != package:
+        raise ValueError("Visible-target taps are restricted to the app")
     parents = {child: parent for parent in tree.iter() for child in parent}
     matches = [node for node in tree.iter("node") if node.get(key) == value
                and node.get("enabled") == "true" and node.get("package") == control_package]
@@ -56,10 +70,11 @@ def select_control(tree, selector, package, allow_absent=False):
     if len(matches) != 1:
         raise ValueError(f"Expected one enabled control for {selector}; got {len(matches)}")
     node = matches[0]
-    while node.get("clickable") != "true" and node in parents:
-        node = parents[node]
-    if node.get("clickable") != "true" or node.get("package") != control_package:
-        raise ValueError("Selected element has no clickable matching owner")
+    if not tap_visible:
+        while node.get("clickable") != "true" and node in parents:
+            node = parents[node]
+        if node.get("clickable") != "true" or node.get("package") != control_package:
+            raise ValueError("Selected element has no clickable matching owner")
     bounds = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.get("bounds", ""))
     if not bounds:
         raise ValueError("Control bounds are missing")
@@ -171,6 +186,8 @@ class Diagnostic:
         coordinates or preference writes; zero actions cannot claim UI success.
         Explicit permission-button resource IDs use the same unique observed
         bounds path as app controls; system dialogs never count as a manager.
+        An explicit tap-visible action targets an enabled app node's own center
+        for coachmarks; it does not skip the following screenshot or final check.
         A published hierarchy can precede its controls: observe fresh snapshots
         within the existing startup window until the exact selector is present.
         Never retry ambiguous/malformed controls or declare absence an app exit.

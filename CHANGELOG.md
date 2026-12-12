@@ -7,3 +7,5 @@
 - 2026-12-12 14:28 — Wait for exact controls across startup transitions before tapping. Retain every observation and fail on ambiguous selectors; captured transient and terms XML checks and Python AST passed.
 
 - 2026-12-12 16:26 — Let UI diagnostics answer explicitly selected notification permission controls after retained-data upgrades; preserve app-only defaults and strict manager checks. Captured XML and host routing/static checks passed.
+
+- 2026-12-12 16:40 — Add explicit visible-target taps for enabled selected coachmark targets and captured XML regressions; run 11 selector tests before emulator. Host checks pass; real coachmark/clone flow still requires the approved GitHub run.
