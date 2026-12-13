@@ -33,10 +33,14 @@ jobs:
   # Purpose: capture the real manager UI before and after an optional upgrade.
   # Invocation: workflow_dispatch ui_flow=true; inputs enter Python via env only.
   # Contract: ordinary input taps, no app preference edits or result suppression.
+  # Settings UI puts the guest offline before installation; default-network,
+  # route and address observations gate each install/launch and follow app taps.
+  # A remaining Ethernet path blocks launch; app selector owners stay unchanged.
   # First-install and upgrade actions are separate; explicit canonical permission
   # button resource IDs can answer system dialogs through the same visible UI.
   # Verification: captured-XML selector tests run before the emulator;
-  # artifacts/summary.json and screenshots state the actual achieved coverage.
+  # artifacts/summary.json and screenshots state the actual achieved coverage;
+  # full DropBox ANRs retain thread identities after a Clone action failure.
   ui:
     if: ${{ inputs.ui_flow }}
     runs-on: ubuntu-latest

@@ -1,8 +1,10 @@
 """Purpose: observe App Cloner's real manager UI and retained-data upgrade.
 Invocation: exit-trace.yml with ui_flow=true; Python 3.11 and installed ADB.
-Contract: UI Automator supplies current selectors/bounds. Only ordinary taps
-change app setup; install -r retains app data. Empty actions capture inspection
-evidence only. No cloned-output or ARM64 success is inferred from this x86 test.
+Contract: UI Automator supplies current selectors/bounds. Settings UI establishes
+an offline guest before installation; network readbacks gate every app launch.
+Only ordinary taps change app setup; install -r retains app data. Empty actions
+capture inspection evidence only. No cloned-output or ARM64 success is inferred
+from this x86 test.
 Verification: syntax/CLI/XML contract checks locally; actual CI results belong
 to artifacts/summary.json, screens, UI trees, command records and logcat.
 """
@@ -13,6 +15,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import tempfile
 import time
 import traceback
 import urllib.request
@@ -23,6 +26,7 @@ import xml.etree.ElementTree as ET
 # each overlap AOSP dump's ten-second idle budget. Null roots are transitional
 # within this window; successful dump publication is still required before use.
 UI_TRANSITION_WINDOW_SECONDS = 30
+SETTINGS_PACKAGE = "com.android.settings"
 
 
 def select_control(tree, selector, package, allow_absent=False):
@@ -89,6 +93,72 @@ def select_control(tree, selector, package, allow_absent=False):
     return (left + right) // 2, (top + bottom) // 2
 
 
+def select_settings_toggle(tree, label, allow_absent=False):
+    """Purpose: bind an offline setup tap to its labelled Settings switch.
+    Invocation: Diagnostic.set_offline only, outside the app action list.
+    Contract: one enabled Settings row, one checkable descendant and an explicit
+    Boolean state; reuse select_control for its actual clickable bounds. A title
+    without a switch is not a toggle. Never broaden app/permission selectors.
+    Verification: owner, duplicate, malformed-state and unchanged app gates in
+    the host suite; actual Settings screenshots belong to the CI capture.
+    Visual: the Airplane mode row and the Use Wi-Fi switch in Android Settings.
+    """
+    if label not in {"Airplane mode", "Use Wi\u2011Fi"}:
+        raise ValueError("Only the two offline Settings toggles are admitted")
+    parents = {child: parent for parent in tree.iter() for child in parent}
+    candidates = []
+    for node in tree.iter("node"):
+        if (node.get("text") != label or node.get("package") != SETTINGS_PACKAGE
+                or node.get("enabled") != "true"):
+            continue
+        row = node
+        while row.get("package") == SETTINGS_PACKAGE:
+            switches = [child for child in row.iter("node")
+                        if child.get("checkable") == "true"
+                        and child.get("package") == SETTINGS_PACKAGE]
+            if row.get("clickable") == "true" and switches:
+                if (len(switches) != 1 or row.get("enabled") != "true"
+                        or switches[0].get("enabled") != "true"
+                        or switches[0].get("checked") not in {"true", "false"}):
+                    raise ValueError("Settings toggle has ambiguous or invalid state")
+                candidates.append((switches[0].get("checked") == "true",
+                                   select_control(row, {"text": label}, SETTINGS_PACKAGE)))
+                break
+            if row not in parents:
+                break
+            row = parents[row]
+    if not candidates and allow_absent:
+        return None
+    if len(candidates) != 1:
+        raise ValueError(f"Expected one labelled Settings toggle for {label}")
+    return candidates[0]
+
+
+def save_summary(directory, summary):
+    """Purpose: retain the latest complete failure report before more capture.
+    Invocation: main's finally block, one writer in its fresh artifact directory.
+    Contract: standard same-directory temporary file, JSON write/flush/file sync,
+    replace and directory sync on the Linux CI filesystem. A pre-replace failure
+    leaves its pending file and any prior report intact; no cleanup or replay.
+    Pending names are ordinary files included by the existing artifact upload.
+    A directory-sync error propagates without claiming rollback or durability.
+    Verification: real temporary-directory publication and failed-replace case;
+    worker/machine loss and remote artifact-upload durability are not simulated.
+    """
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=directory,
+                                     prefix="summary-pending-", delete=False) as pending:
+        json.dump(summary, pending, indent=2)
+        pending.write("\n")
+        pending.flush()
+        os.fsync(pending.fileno())
+    os.replace(pending.name, directory / "summary.json")
+    descriptor = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
 class Diagnostic:
     """Purpose: retain each command and UI observation under one CI artifact.
     Invocation: main only. Contract: argv subprocesses, no shell interpolation;
@@ -115,6 +185,81 @@ class Diagnostic:
         if check:
             result.check_returncode()
         return result.stdout.decode(errors="replace")
+
+    def require_offline(self, label):
+        """Purpose: refuse installation/launch while guest networking remains.
+        Invocation: offline setup, each install, launch and completed UI action.
+        Contract: two AOSP connectivity readbacks must each name no default;
+        IPv4/IPv6 default routes and UP global interface addresses must be empty.
+        This also rejects Ethernet, which radio switches alone do not exclude.
+        Read-only observations are retained beside screenshots; no network
+        setting is written by shell. Any missing/changed contract blocks launch.
+        Verification: actual AOSP API30/35 dump source and host negative cases;
+        a real CI run is still required to establish the guest's observed state.
+        """
+        observations = {}
+        commands = (
+            ("connectivity-before", ("dumpsys", "connectivity")),
+            ("ipv4-default", ("ip", "-4", "route", "show", "default")),
+            ("ipv6-default", ("ip", "-6", "route", "show", "default")),
+            ("global-addresses", ("ip", "-o", "addr", "show", "up", "scope", "global")),
+            ("connectivity-after", ("dumpsys", "connectivity")),
+        )
+        for name, arguments in commands:
+            text = self.run("adb", "shell", *arguments)
+            observations[name] = text
+            (self.directory / f"{label}-{name}.txt").write_text(text)
+        for name in ("connectivity-before", "connectivity-after"):
+            defaults = [line.strip() for line in observations[name].splitlines()
+                        if line.strip().startswith("Active default network:")]
+            if defaults != ["Active default network: none"]:
+                raise RuntimeError("Offline preflight could not establish no default network")
+        if any(observations[name].strip() for name in (
+                "ipv4-default", "ipv6-default", "global-addresses")):
+            raise RuntimeError("Offline preflight found a remaining guest route or address")
+
+    def set_offline(self):
+        """Purpose: set up the fresh test guest through its intended Settings UI.
+        Invocation: main, before the first APK installation. Contract: open only
+        the two canonical Settings actions, observe a unique labelled switch,
+        tap at most once if needed, then wait for its requested checked state.
+        Reuse the existing 30-second transition window and captured snapshots;
+        never change preferences, radios or connectivity through a shell API.
+        Require independent network absence after Airplane ON and Wi-Fi OFF;
+        allow teardown the same bounded transition window before rejecting it.
+        Verification: host state-transition replay; actual guest UI unexercised
+        until the separately authorized CI run records these screenshots.
+        Visual: the labelled Settings switches are captured before/after taps.
+        """
+        settings = (("airplane", "AIRPLANE_MODE_SETTINGS", "Airplane mode", True),
+                    ("wifi", "WIFI_SETTINGS", "Use Wi\u2011Fi", False))
+        for name, action, label, desired in settings:
+            self.run("adb", "shell", "am", "start", "-W", "-a",
+                     "android.settings." + action, "-p", SETTINGS_PACKAGE)
+            deadline = time.monotonic() + UI_TRANSITION_WINDOW_SECONDS
+            tapped, attempt = False, 0
+            while True:
+                tree, _, _ = self.snapshot(f"offline-{name}-{attempt}")
+                toggle = select_settings_toggle(tree, label, allow_absent=True)
+                if toggle is not None and toggle[0] == desired:
+                    break
+                if time.monotonic() >= deadline:
+                    raise RuntimeError(f"Settings did not establish the offline state: {label}")
+                if toggle is not None and not tapped:
+                    x, y = toggle[1]
+                    self.run("adb", "shell", "input", "tap", str(x), str(y))
+                    tapped = True
+                attempt += 1
+        deadline = time.monotonic() + UI_TRANSITION_WINDOW_SECONDS
+        attempt = 0
+        while True:
+            try:
+                self.require_offline(f"offline-ready-{attempt}")
+                return
+            except RuntimeError:
+                if time.monotonic() >= deadline:
+                    raise
+            attempt += 1
 
     def download(self, url, filename):
         """Purpose: retain and hash the exact requested APK before installing.
@@ -205,7 +350,10 @@ class Diagnostic:
         Never retry ambiguous/malformed controls or declare absence an app exit.
         Verification: CI retains every selector-wait tree and the terminal
         resumed activity/PID check; no action is skipped to pass the sequence.
+        Independent offline readbacks precede launch and follow app actions;
+        loss of that prerequisite stops navigation without accepting coverage.
         """
+        self.require_offline(label + "-before-launch")
         self.run("adb", "shell", "am", "start", "-W", "-n",
                  self.package + "/com.applisto.appcloner.activity.StartActivity")
         tree, activity, pid = self.snapshot(label + "-start")
@@ -222,6 +370,7 @@ class Diagnostic:
             x, y = control
             self.run("adb", "shell", "input", "tap", str(x), str(y))
             tree, activity, pid = self.snapshot(label + f"-tap-{index}")
+            self.require_offline(label + f"-after-tap-{index}")
         # A trace capture is useful observation while the actual startup settles.
         # Ten seconds covers the captured 3.3-second phone exit with margin.
         with (self.directory / (label + "-settle-logcat.txt")).open("wb") as output:
@@ -255,8 +404,14 @@ def main():
     validated before ADB; baseline/candidate installation uses install -r and
     neither clears app data. UI_ACTIONS applies to the first install only;
     UPGRADE_UI_ACTIONS applies after its retained-data update and requires a
-    previous APK. Both lists are bounded independently; empty upgrade actions
-    preserve inspection-only behavior. Errors retain diagnostics and fail.
+    previous APK. Settings establishes a disconnected guest before installation;
+    route/address observations guard every install and app launch. Both lists
+    are bounded independently; empty upgrade actions preserve inspection-only
+    behavior. Publish the primary result before supplementary captures; record
+    each capture failure without replacing an earlier UI/setup exception. A
+    failed capture also fails an otherwise successful diagnostic explicitly.
+    Persist each downloaded APK's identity before installation/navigation so a
+    failed candidate never disappears from the phase/build correlation record.
     Verification: artifact summary records each phase and exact APK identity.
     """
     package = os.environ.get("APP_PACKAGE", "com.applisto.appclonez")
@@ -278,28 +433,46 @@ def main():
         diagnostic.run("adb", "wait-for-device")
         diagnostic.run("adb", "shell", "getprop", "ro.build.version.sdk")
         diagnostic.run("adb", "shell", "getprop", "ro.product.cpu.abi")
+        diagnostic.set_offline()
         previous = os.environ.get("PREVIOUS_URL", "")
         urls = ([previous] if previous else []) + [os.environ["APK_URL"]]
         for index, url in enumerate(urls):
             label = "baseline" if previous and index == 0 else "candidate"
             apk = Path(label + ".apk")
             identity = diagnostic.download(url, apk)
+            phase = {"label": label, "apk": identity, "cloning_verified": False}
+            summary["phases"].append(phase)
+            save_summary(directory, summary)
+            diagnostic.require_offline(label + "-before-install")
             diagnostic.run("adb", "install", "-r", "--no-incremental", str(apk))
             phase_actions = actions if index == 0 else upgrade_actions
             result = diagnostic.navigate(label, phase_actions)
             if previous and index == 1 and not result["manager_observed"]:
                 raise RuntimeError("Upgrade did not retain a live manager screen")
-            summary["phases"].append({"label": label, "apk": identity, **result})
+            phase.update(result)
         summary["diagnostic_completed"] = True
     except Exception:
         summary["error"] = traceback.format_exc()
         raise
     finally:
+        had_error = "error" in summary
+        save_summary(directory, summary)
+        capture_errors = []
         for name, args in [("exit-info", ["dumpsys", "activity", "exit-info", package]),
-                           ("logcat", ["logcat", "-d", "-v", "threadtime"] )]:
-            text = diagnostic.run("adb", "shell", *args, check=False)
-            (directory / (name + ".txt")).write_text(text)
-        (directory / "summary.json").write_text(json.dumps(summary, indent=2))
+                           ("logcat", ["logcat", "-d", "-v", "threadtime"] ),
+                           ("dropbox-anr", ["dumpsys", "dropbox", "--print", "data_app_anr"])]:
+            try:
+                text = diagnostic.run("adb", "shell", *args, check=False)
+                (directory / (name + ".txt")).write_text(text)
+            except Exception:
+                capture_errors.append({"capture": name, "error": traceback.format_exc()})
+                summary["diagnostic_capture_errors"] = capture_errors
+                summary["diagnostic_completed"] = False
+                if not had_error:
+                    summary["error"] = "Supplementary diagnostic collection failed"
+            save_summary(directory, summary)
+        if capture_errors and not had_error:
+            raise RuntimeError("Supplementary diagnostic collection failed")
 
 
 if __name__ == "__main__":
