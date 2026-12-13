@@ -10,6 +10,10 @@ on:
       apk_url:
         description: "URL of the clone APK to install"
         required: true
+      helper_apk_url:
+        description: "Optional box uploader APK to install before the clone"
+        required: false
+        default: ""
       pkg:
         description: "package name"
         default: "com.applisto.appclonez"
@@ -28,6 +32,13 @@ jobs:
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
       - name: Capture egress on emulator
         uses: reactivecircus/android-emulator-runner@v2
+        # Purpose/Invocation: install the optional uploader before the manager.
+        # Contract: shell inputs are data; APK readback/signers gate app launch.
+        # Verification: native local checks; binding and packets require this run.
+        env:
+          TRACE_MANAGER_APK_URL: ${{ github.event.inputs.apk_url }}
+          TRACE_MANAGER_PACKAGE: ${{ github.event.inputs.pkg }}
+          TRACE_HELPER_APK_URL: ${{ github.event.inputs.helper_apk_url }}
         with:
           api-level: 30
           arch: x86_64
@@ -41,13 +52,11 @@ jobs:
             adb shell svc power stayon true || true
             adb shell setenforce 0 || adb shell su 0 setenforce 0 || true
             adb shell getenforce || true
-            curl -fL -o clone.apk "${{ github.event.inputs.apk_url }}"
-            ls -la clone.apk
-            adb install -r -g --no-incremental clone.apk || adb install -r clone.apk
-            adb shell pm path "${{ github.event.inputs.pkg }}" || true
-            adb shell getprop ro.product.cpu.abi
             adb logcat -c || true
             ( adb logcat -v time > logcat.txt 2>&1 & echo $! > logcat.pid )
+            # Capture package-receiver startup as well as the normal launcher.
+            . .github/scripts/trace-apk-install.sh && install_trace_apks
+            adb shell getprop ro.product.cpu.abi
             # Launch the app the normal way (no Frida) so nothing can trip an anti-hook path.
             adb shell monkey -p "${{ github.event.inputs.pkg }}" -c android.intent.category.LAUNCHER 1 || true
             echo "===== launched, capturing ${{ github.event.inputs.trace_seconds }}s ====="
@@ -69,4 +78,5 @@ jobs:
             net.pcap
             logcat.txt
             tombstones/
+            captures/apks/
           if-no-files-found: ignore
