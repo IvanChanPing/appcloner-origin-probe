@@ -169,6 +169,7 @@ class Diagnostic:
     def __init__(self, directory, package):
         self.directory, self.package = directory, package
         self.commands = []
+        self.offline_enabled = True
 
     def run(self, *arguments, check=True):
         """Purpose: execute one known tool contract and retain its real result.
@@ -197,7 +198,7 @@ class Diagnostic:
         Verification: actual AOSP API30/35 dump source and host negative cases;
         a real CI run is still required to establish the guest's observed state.
         """
-        if os.environ.get("OFFLINE_GUEST", "") != "1":
+        if not self.offline_enabled:
             return
         observations = {}
         commands = (
@@ -233,7 +234,7 @@ class Diagnostic:
         until the separately authorized CI run records these screenshots.
         Visual: the labelled Settings switches are captured before/after taps.
         """
-        if os.environ.get("OFFLINE_GUEST", "") != "1":
+        if not self.offline_enabled:
             return
         settings = (("airplane", "AIRPLANE_MODE_SETTINGS", "Airplane mode", True),
                     ("wifi", "WIFI_SETTINGS", "Use Wi\u2011Fi", False))
@@ -431,6 +432,7 @@ def main():
     directory = Path("artifacts")
     directory.mkdir()
     diagnostic = Diagnostic(directory, package)
+    diagnostic.offline_enabled = os.environ.get("OFFLINE_GUEST", "") == "1"
     summary = {"package": package, "coverage": "manager-ui" if actions or upgrade_actions else "inspection-only",
                "cloning_verified": False, "phases": []}
     try:
