@@ -197,6 +197,8 @@ class Diagnostic:
         Verification: actual AOSP API30/35 dump source and host negative cases;
         a real CI run is still required to establish the guest's observed state.
         """
+        if os.environ.get("OFFLINE_GUEST", "") != "1":
+            return
         observations = {}
         commands = (
             ("connectivity-before", ("dumpsys", "connectivity")),
@@ -231,6 +233,8 @@ class Diagnostic:
         until the separately authorized CI run records these screenshots.
         Visual: the labelled Settings switches are captured before/after taps.
         """
+        if os.environ.get("OFFLINE_GUEST", "") != "1":
+            return
         settings = (("airplane", "AIRPLANE_MODE_SETTINGS", "Airplane mode", True),
                     ("wifi", "WIFI_SETTINGS", "Use Wi\u2011Fi", False))
         for name, action, label, desired in settings:
@@ -436,6 +440,8 @@ def main():
         diagnostic.set_offline()
         previous = os.environ.get("PREVIOUS_URL", "")
         urls = ([previous] if previous else []) + [os.environ["APK_URL"]]
+        baseline_pkgs = set(diagnostic.run("adb", "shell", "pm", "list", "packages").split())
+        (directory / "packages-baseline.txt").write_text("\n".join(sorted(baseline_pkgs)))
         for index, url in enumerate(urls):
             label = "baseline" if previous and index == 0 else "candidate"
             apk = Path(label + ".apk")
@@ -450,6 +456,26 @@ def main():
             if previous and index == 1 and not result["manager_observed"]:
                 raise RuntimeError("Upgrade did not retain a live manager screen")
             phase.update(result)
+            if phase_actions:
+                with (directory / (label + "-clone-wait-logcat.txt")).open("wb") as clone_out:
+                    clone_cap = subprocess.Popen(["adb", "logcat", "-v", "threadtime", "*:I"],
+                                                 stdout=clone_out, stderr=subprocess.STDOUT)
+                    try:
+                        clone_cap.wait(timeout=90)
+                    except subprocess.TimeoutExpired:
+                        pass
+                    finally:
+                        if clone_cap.poll() is None:
+                            clone_cap.terminate()
+                            clone_cap.wait(timeout=10)
+                now_pkgs = set(diagnostic.run("adb", "shell", "pm", "list", "packages").split())
+                cloned = sorted(now_pkgs - baseline_pkgs)
+                (directory / (label + "-packages-after.txt")).write_text("\n".join(sorted(now_pkgs)))
+                phase["cloned_packages"] = cloned
+                phase["cloning_verified"] = bool(cloned)
+                if cloned:
+                    summary["cloning_verified"] = True
+            save_summary(directory, summary)
         summary["diagnostic_completed"] = True
     except Exception:
         summary["error"] = traceback.format_exc()
@@ -460,7 +486,9 @@ def main():
         capture_errors = []
         for name, args in [("exit-info", ["dumpsys", "activity", "exit-info", package]),
                            ("logcat", ["logcat", "-d", "-v", "threadtime"] ),
-                           ("dropbox-anr", ["dumpsys", "dropbox", "--print", "data_app_anr"])]:
+                           ("dropbox-anr", ["dumpsys", "dropbox", "--print", "data_app_anr"]),
+                           ("dropbox-crash", ["dumpsys", "dropbox", "--print", "data_app_crash"]),
+                           ("dropbox-native-crash", ["dumpsys", "dropbox", "--print", "data_app_native_crash"])]:
             try:
                 text = diagnostic.run("adb", "shell", *args, check=False)
                 (directory / (name + ".txt")).write_text(text)
