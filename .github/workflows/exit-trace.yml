@@ -64,6 +64,7 @@ jobs:
           APP_PACKAGE: ${{ inputs.pkg }}
           UI_ACTIONS: ${{ inputs.ui_actions }}
           UPGRADE_UI_ACTIONS: ${{ inputs.upgrade_ui_actions }}
+          CLONE_WAIT_TOLERANT: "1"
         with:
           api-level: ${{ inputs.api }}
           arch: x86_64

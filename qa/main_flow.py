@@ -455,16 +455,23 @@ def main():
             diagnostic.run("adb", "install", "-r", "--no-incremental", str(apk))
             phase_actions = actions if index == 0 else upgrade_actions
             pre_clone_pkgs = set(diagnostic.run("adb", "shell", "pm", "list", "packages").split())
-            result = diagnostic.navigate(label, phase_actions)
-            if previous and index == 1 and not result["manager_observed"]:
-                raise RuntimeError("Upgrade did not retain a live manager screen")
-            phase.update(result)
+            try:
+                result = diagnostic.navigate(label, phase_actions)
+                phase.update(result)
+                if previous and index == 1 and not result["manager_observed"]:
+                    raise RuntimeError("Upgrade did not retain a live manager screen")
+            except RuntimeError as nav_err:
+                # A clone build makes the UI undumpable; tolerate that one case so the
+                # post-tap clone-package poll below still runs instead of aborting the phase.
+                if os.environ.get("CLONE_WAIT_TOLERANT", "") != "1" or "No UI hierarchy published" not in str(nav_err):
+                    raise
+                phase["navigate_busy_after_taps"] = str(nav_err)[:200]
             if phase_actions:
                 with (directory / (label + "-clone-wait-logcat.txt")).open("wb") as clone_out:
                     clone_cap = subprocess.Popen(["adb", "logcat", "-v", "threadtime", "*:I"],
                                                  stdout=clone_out, stderr=subprocess.STDOUT)
                     try:
-                        clone_cap.wait(timeout=90)
+                        clone_cap.wait(timeout=180)
                     except subprocess.TimeoutExpired:
                         pass
                     finally:
