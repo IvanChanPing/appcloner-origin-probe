@@ -454,6 +454,7 @@ def main():
             diagnostic.require_offline(label + "-before-install")
             diagnostic.run("adb", "install", "-r", "--no-incremental", str(apk))
             phase_actions = actions if index == 0 else upgrade_actions
+            pre_clone_pkgs = set(diagnostic.run("adb", "shell", "pm", "list", "packages").split())
             result = diagnostic.navigate(label, phase_actions)
             if previous and index == 1 and not result["manager_observed"]:
                 raise RuntimeError("Upgrade did not retain a live manager screen")
@@ -471,7 +472,7 @@ def main():
                             clone_cap.terminate()
                             clone_cap.wait(timeout=10)
                 now_pkgs = set(diagnostic.run("adb", "shell", "pm", "list", "packages").split())
-                cloned = sorted(now_pkgs - baseline_pkgs)
+                cloned = sorted(now_pkgs - pre_clone_pkgs)
                 (directory / (label + "-packages-after.txt")).write_text("\n".join(sorted(now_pkgs)))
                 phase["cloned_packages"] = cloned
                 phase["cloning_verified"] = bool(cloned)
