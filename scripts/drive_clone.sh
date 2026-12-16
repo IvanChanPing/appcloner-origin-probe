@@ -82,11 +82,15 @@ sleep 2; shot 08-clonesettings
 # ---- the clone-settings screen has its OWN first-run tap-target showcase (spotlight on "Clone
 #      number" etc.) that eats the FAB tap. Walk it by tapping each settings-row target top->bottom,
 #      then tap the real "Clone app" FAB (bounds [234,556][290,612], center 262,584). ----
-for xy in "140 340" "140 410" "140 470" "140 528" "140 585"; do $AD shell input tap $xy; sleep 1; done
+#      Its targets go: Clone number(340) -> Cloning mode(410) -> Native hooks(470) -> Name&icon(528)
+#      -> Cloning options(585) -> [scroll up] Enable anti-detect(250) -> Clone app FAB(262,584, "Tap
+#      this button to start cloning"). Walk every target TWICE (covers a <=14-step tour), ending on the
+#      FAB so that once the tour is exhausted the FAB tap actually starts the clone.
+for pass in 1 2; do for xy in "140 340" "140 410" "140 470" "140 528" "140 585" "140 250" "262 584"; do $AD shell input tap $xy; sleep 1; done; done
 shot 08b-postcoach2
-# ---- Clone app FAB (content-desc "Clone app") ----
+# ---- Clone app FAB (content-desc "Clone app"); tap once more explicitly in case the tour ate one ----
 tap_match 'clone app' 09-clonefab
-[ -z "$(find_center 'clone app')" ] && { echo "[fab-fallback] tap 262 584"; $AD shell input tap 262 584; sleep 2; }
+$AD shell input tap 262 584; sleep 2
 sleep 2; shot 10-readcarefully
 # ---- "Read this carefully" confirm ----
 tap_match '^ok$|^continue$|^proceed$|^clone$|^yes$|understood|got it|i understand|^read' 11-ok
