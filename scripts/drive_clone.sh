@@ -68,16 +68,16 @@ done
 shot 03-postonboard
 wait_pkg; sleep 2; shot 04-main
 
-# ---- dismiss first-run coach-mark / showcase tour (a dimmed spotlight overlay intercepts taps
-#      and is NOT reliably in the uiautomator dump, so tap through its ~6 steps unconditionally) ----
-for i in 1 2 3 4 5 6 7; do $AD shell input tap 160 300; sleep 1; done
-shot 04b-postcoach
+# ---- App Cloner first-run SHOWCASE: a spotlight highlights each bottom-nav tab and only advances
+#      when the HIGHLIGHTED target itself is tapped (dimmed-area taps are ignored -- proven run 3:
+#      7 center taps at 160,300 did nothing). Walk it by tapping each bottom-nav target L->R, twice. ----
+for pass in 1 2; do for xy in "26 612" "81 612" "134 612" "187 612" "240 612" "293 612"; do $AD shell input tap $xy; sleep 1; done; done
+sleep 1; shot 04b-postcoach
 
-# ---- navigate to an app to clone (Apps card center ~94,400, or bottom-nav Apps) ----
-tap_match 'apps$|clone an app|installed apps|^apps' 05-apps
-sleep 2; shot 06-applist
+# ---- open installed-apps list via bottom-nav "Apps" (= Clone installed apps.), then pick an app ----
+$AD shell input tap 81 612; sleep 2; shot 06-applist
 # pick a lightweight known AVD app (fallback chain); logs show the real list if all miss
-tap_match 'calculator|webview|clock|files|contacts|browser|calendar|camera' 07-pickapp
+tap_match 'calculator|webview|clock|files|contacts|browser|calendar|camera|deskclock|messaging|gallery|chrome|maps' 07-pickapp
 sleep 2; shot 08-clonesettings
 # ---- Clone app FAB (content-desc "Clone app") ----
 tap_match 'clone app' 09-clonefab
