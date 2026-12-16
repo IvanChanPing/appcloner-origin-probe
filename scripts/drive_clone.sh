@@ -98,6 +98,15 @@ sleep 3; shot 10-readcarefully
 tap_match '^ok$' 11-ok
 $AD shell input tap 243 600; sleep 2; echo "[tap] 11-ok-coord 243 600 (dialog OK)"
 sleep 4; shot 12-cloning
+# ---- simpleperf: WHERE does the clone-build spend its native CPU? sample main thread during the burst ----
+PID_CB=$($AD shell pidof "$PKG"|tr -d '\r')
+SPBIN=""; for c in /system/bin/simpleperf /apex/com.android.art/bin/simpleperf /apex/com.android.runtime/bin/simpleperf; do if $AD shell "su 0 ls $c" >/dev/null 2>&1; then SPBIN=$c; break; fi; done
+echo "[simpleperf] bin=$SPBIN pid=$PID_CB"
+if [ -n "$SPBIN" ] && [ -n "$PID_CB" ]; then
+  $AD shell "su 0 sh -c 'setprop security.perf_harden 0'" 2>/dev/null
+  ( $AD shell "su 0 $SPBIN record -p $PID_CB -g -f 1000 --duration 85 -o /data/local/tmp/perf.data" >"$OUT/sp_record.txt" 2>&1 & )
+  echo "[simpleperf] record started (85s, bg)"
+fi
 
 # ---- let the clone-BUILD run; watch for success UI or process death ----
 RESULT="INCONCLUSIVE"
@@ -155,4 +164,11 @@ echo "anr_traces lines: $(wc -l < "$OUT/anr_traces.txt" 2>/dev/null)"
 echo "--- main thread + appcloner frames ---"
 awk '/\"main\"/{m=1} m{print} /^$/{if(m)m=0}' "$OUT/anr_traces.txt" 2>/dev/null | head -50 | tee "$OUT/anr_main.txt"
 grep -aE 'at com.applisto|at applisto|libac_engine|librecovered|Native method|held by|waiting to lock' "$OUT/anr_traces.txt" 2>/dev/null | head -40 | tee -a "$OUT/anr_main.txt"
+echo "===== simpleperf: hot DSO/symbol during clone-build (stripped -> offsets in perf.data) ====="
+if [ -n "$SPBIN" ]; then
+  $AD shell "su 0 $SPBIN report -i /data/local/tmp/perf.data --sort dso,symbol -n --percent-limit 0.3" 2>&1 | tee "$OUT/sp_report.txt" | head -70
+  $AD shell "su 0 $SPBIN report -i /data/local/tmp/perf.data --sort symbol -n --percent-limit 0.3" 2>&1 | tee -a "$OUT/sp_report.txt" | head -30
+  $AD pull /data/local/tmp/perf.data "$OUT/perf.data" 2>/dev/null
+  ls -l "$OUT/perf.data" 2>/dev/null
+fi
 echo "===== DONE result=$RESULT ====="
