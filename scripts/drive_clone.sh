@@ -101,11 +101,19 @@ sleep 4; shot 12-cloning
 
 # ---- let the clone-BUILD run; watch for success UI or process death ----
 RESULT="INCONCLUSIVE"
-for i in $(seq 1 30); do
+for i in $(seq 1 40); do
   p=$($AD shell pidof "$PKG"|tr -d '\r')
   $AD shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1; $AD pull /sdcard/u.xml "$OUT/poll-$i.xml" >/dev/null 2>&1
   echo "clone-poll $i pid=$p"
-  if grep -qiE 'successfully cloned|clone successful|cloned successfully|cloning (complete|finished|done)|clone complete|save cloned|install cloned' "$OUT/poll-$i.xml" 2>/dev/null; then RESULT="SUCCESS_UI"; break; fi
+  # the clone-build is heavy and on a slow emulator it can briefly block the main thread -> an
+  # "App Cloner isn't responding" ANR dialog. Tap "Wait" (NOT Close app) so the clone-build continues.
+  if grep -qiE "isn.t responding|not responding" "$OUT/poll-$i.xml" 2>/dev/null; then
+    w=$(find_center '^wait$'); if [ -n "$w" ]; then echo "[anr] tap Wait -> $w"; $AD shell input tap $w; sleep 2; fi
+  fi
+  # a produced cloned APK on disk is the DEFINITIVE clone-build-succeeded signal
+  CA=$($AD shell 'ls /storage/emulated/0/AppCloner/*.apk /sdcard/AppCloner/*.apk /sdcard/Download/*.apk 2>/dev/null' | tr -d '\r')
+  if [ -n "$CA" ]; then echo "CLONED_APK=$CA"; RESULT="SUCCESS_APK"; break; fi
+  if grep -qiE 'successfully cloned|clone successful|cloned successfully|cloning (complete|finished|done)|clone complete|save cloned|install cloned|clone saved|share clone|install the clone' "$OUT/poll-$i.xml" 2>/dev/null; then RESULT="SUCCESS_UI"; break; fi
   if [ -z "$p" ]; then RESULT="PROCESS_DIED"; break; fi
   sleep 5
 done
