@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# Drive the App Cloner reconstructed clone through a REAL clone-build on a native
+# x86_64 AVD (NO Frida, NO translator). Resolution-independent: finds UI nodes by
+# text / content-desc via uiautomator, screenshots + dumps the tree at every waypoint
+# so the artifact shows exactly what was on screen. Captures whether the clone-build
+# completes or aborts (SIGABRT / tombstone / AppCloner-CRASH file).
+set -x
+PKG="${1:-com.applisto.appclonez}"
+OUT=art; mkdir -p "$OUT"
+AD="adb"
+
+shot(){ # $1 label
+  $AD shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1
+  $AD pull /sdcard/u.xml "$OUT/$1.xml" >/dev/null 2>&1
+  $AD exec-out screencap -p > "$OUT/$1.png" 2>/dev/null
+  echo "[shot] $1"
+}
+
+find_center(){ # $1 regex -> "cx cy" (first text/content-desc match), else empty
+  $AD shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1
+  $AD pull /sdcard/u.xml /tmp/u.xml >/dev/null 2>&1
+  python3 - "$1" <<'PY'
+import sys,re,xml.etree.ElementTree as ET
+rx=re.compile(sys.argv[1], re.I)
+try: root=ET.parse('/tmp/u.xml').getroot()
+except Exception: sys.exit(0)
+for n in root.iter('node'):
+    if rx.search(n.get('text','') or '') or rx.search(n.get('content-desc','') or ''):
+        m=re.findall(r'-?\d+', n.get('bounds',''))
+        if len(m)==4:
+            x1,y1,x2,y2=map(int,m); print((x1+x2)//2,(y1+y2)//2); break
+PY
+}
+
+tap_match(){ # $1 regex $2 label  (polls up to ~20s for the node)
+  local c=""; for i in $(seq 1 20); do c=$(find_center "$1"); [ -n "$c" ] && break; sleep 1; done
+  if [ -n "$c" ]; then echo "[tap] $2 -> $c"; $AD shell input tap $c; sleep 2
+  else echo "[MISS] $2 ($1)"; fi
+}
+
+wait_pkg(){ local p; for i in $(seq 1 30); do p=$($AD shell pidof "$PKG"|tr -d '\r'); [ -n "$p" ] && { echo "pid=$p"; return; }; sleep 1; done; echo "pid=NONE"; }
+
+$AD shell am force-stop "$PKG" || true
+$AD logcat -c || true
+( $AD logcat -v time > "$OUT/logcat.txt" 2>&1 & echo $! > /tmp/lc.pid )
+
+echo "===== installed launchable apps (clone targets) ====="
+$AD shell cmd package query-activities -a android.intent.action.MAIN -c android.intent.category.LAUNCHER 2>/dev/null | grep -oE '[a-zA-Z0-9_.]+/[a-zA-Z0-9_.]+' | sort -u | tee "$OUT/launchers.txt" | head -40
+
+$AD shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 \
+  || $AD shell am start -n "$PKG/com.applisto.appcloner.activity.StartActivity"
+wait_pkg; sleep 5; shot 01-launch
+
+# ---- onboarding: terms + intro slides ----
+tap_match 'agree|accept|i understand|continue' 02-agree
+for i in 1 2 3 4 5 6 7; do
+  f=$(find_center 'finish|done|get started|start using|let.?s go|got it')
+  if [ -n "$f" ]; then echo "[finish] $f"; $AD shell input tap $f; sleep 2; break; fi
+  n=$(find_center '^next$|skip')
+  if [ -n "$n" ]; then $AD shell input tap $n; sleep 1; else $AD shell input swipe 900 1100 150 1100 250; sleep 1; fi
+done
+shot 03-postonboard
+wait_pkg; sleep 2; shot 04-main
+
+# ---- navigate to an app to clone ----
+tap_match 'apps$|clone an app|installed apps|^apps' 05-apps
+sleep 2; shot 06-applist
+# pick a lightweight known AVD app (fallback chain); logs show the real list if all miss
+tap_match 'calculator|webview|clock|files|contacts|browser|calendar|camera' 07-pickapp
+sleep 2; shot 08-clonesettings
+# ---- Clone app FAB (content-desc "Clone app") ----
+tap_match 'clone app' 09-clonefab
+sleep 2; shot 10-readcarefully
+# ---- "Read this carefully" confirm ----
+tap_match '^ok$|^continue$|proceed|^clone$|^yes$' 11-ok
+sleep 4; shot 12-cloning
+
+# ---- let the clone-BUILD run; watch for success UI or process death ----
+RESULT="INCONCLUSIVE"
+for i in $(seq 1 30); do
+  p=$($AD shell pidof "$PKG"|tr -d '\r')
+  $AD shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1; $AD pull /sdcard/u.xml "$OUT/poll-$i.xml" >/dev/null 2>&1
+  echo "clone-poll $i pid=$p"
+  if grep -qiE 'successfully cloned|clone.*complete|cloned app|install the clone|save the clone|share the clone' "$OUT/poll-$i.xml" 2>/dev/null; then RESULT="SUCCESS_UI"; break; fi
+  if [ -z "$p" ]; then RESULT="PROCESS_DIED"; break; fi
+  sleep 5
+done
+echo "CLONE_RESULT=$RESULT" | tee "$OUT/result.txt"
+shot 13-final
+
+# ---- capture evidence ----
+sleep 2; kill "$(cat /tmp/lc.pid)" 2>/dev/null || true
+echo "===== EXIT-INFO ====="; $AD shell dumpsys activity exit-info "$PKG" 2>/dev/null | head -80 | tee "$OUT/exitinfo.txt"
+echo "===== FATAL / ABORT lines ====="; grep -aE 'FATAL|Abort message|CHECK failed|libndk|Runtime abort|SIGABRT|appclonez|DEBUG|tombstone' "$OUT/logcat.txt" | tail -120 | tee "$OUT/crash.txt"
+echo "===== AppCloner-CRASH files ====="; $AD shell 'ls -la /sdcard/Download/AppCloner-CRASH-* 2>/dev/null'; $AD shell 'cat /sdcard/Download/AppCloner-CRASH-* 2>/dev/null' | tee "$OUT/appcloner-crash.txt"
+echo "===== cloned output / packages ====="; $AD shell 'ls -la /sdcard/Download/*.apk /sdcard/AppCloner/ /storage/emulated/0/AppCloner/ 2>/dev/null'; $AD shell pm list packages | grep -iE 'clone|applisto' | tee "$OUT/pkgs.txt"
+$AD shell "su 0 sh -c 'cat /data/tombstones/tombstone_* 2>/dev/null'" > "$OUT/tombstone.txt" 2>/dev/null || true
+$AD pull /data/tombstones "$OUT/tombstones" 2>/dev/null || true
+wc -l "$OUT/tombstone.txt" 2>/dev/null || true
+echo "===== DONE result=$RESULT ====="
