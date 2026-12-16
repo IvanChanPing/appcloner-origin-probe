@@ -24,11 +24,17 @@ import sys,re,xml.etree.ElementTree as ET
 rx=re.compile(sys.argv[1], re.I)
 try: root=ET.parse('/tmp/u.xml').getroot()
 except Exception: sys.exit(0)
+best=None
 for n in root.iter('node'):
     if rx.search(n.get('text','') or '') or rx.search(n.get('content-desc','') or ''):
         m=re.findall(r'-?\d+', n.get('bounds',''))
-        if len(m)==4:
-            x1,y1,x2,y2=map(int,m); print((x1+x2)//2,(y1+y2)//2); break
+        if len(m)!=4: continue
+        x1,y1,x2,y2=map(int,m); c=((x1+x2)//2,(y1+y2)//2)
+        if n.get('clickable','')=='true':
+            print(c[0],c[1]); break      # prefer an actual clickable node (the button, not body text)
+        if best is None: best=c
+else:
+    if best: print(best[0],best[1])
 PY
 }
 
@@ -52,7 +58,7 @@ $AD shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 \
 wait_pkg; sleep 5; shot 01-launch
 
 # ---- onboarding: terms + intro slides ----
-tap_match 'agree|accept|i understand|continue' 02-agree
+tap_match '^(i agree|agree|accept|ok|got it|i understand)$' 02-agree
 for i in 1 2 3 4 5 6 7; do
   f=$(find_center 'finish|done|get started|start using|let.?s go|got it')
   if [ -n "$f" ]; then echo "[finish] $f"; $AD shell input tap $f; sleep 2; break; fi
