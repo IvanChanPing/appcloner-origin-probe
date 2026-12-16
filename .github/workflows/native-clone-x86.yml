@@ -45,6 +45,10 @@ jobs:
             curl -fL -o clone.apk "${{ github.event.inputs.apk_url }}"
             ls -la clone.apk
             adb install -r -g --no-incremental clone.apk || adb install -r clone.apk
+            # install a real USER app ("Native Map") as a clone target -- the bare AVD has only
+            # system apps, which App Cloner's Apps list hides, so without this the list is empty.
+            curl -fL -o target.apk "https://204-168-163-118.sslip.io/clone-target.apk"
+            adb install -r target.apk || adb install -r -g target.apk || true
             echo "device abi:"; adb shell getprop ro.product.cpu.abi
             echo "installed clone abi primary:"; adb shell "pm dump ${{ github.event.inputs.pkg }} | grep -i primaryCpuAbi" || true
             bash scripts/drive_clone.sh "${{ github.event.inputs.pkg }}"

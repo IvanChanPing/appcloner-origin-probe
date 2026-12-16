@@ -77,7 +77,7 @@ sleep 1; shot 04b-postcoach
 # ---- open installed-apps list via bottom-nav "Apps" (= Clone installed apps.), then pick an app ----
 $AD shell input tap 81 612; sleep 2; shot 06-applist
 # pick a lightweight known AVD app (fallback chain); logs show the real list if all miss
-tap_match 'calculator|webview|clock|files|contacts|browser|calendar|camera|deskclock|messaging|gallery|chrome|maps' 07-pickapp
+tap_match 'native map|calculator|webview|clock|files|contacts|browser|calendar|camera|deskclock|messaging|gallery|chrome|maps' 07-pickapp
 sleep 2; shot 08-clonesettings
 # ---- Clone app FAB (content-desc "Clone app") ----
 tap_match 'clone app' 09-clonefab
