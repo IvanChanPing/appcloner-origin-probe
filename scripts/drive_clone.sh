@@ -68,7 +68,12 @@ done
 shot 03-postonboard
 wait_pkg; sleep 2; shot 04-main
 
-# ---- navigate to an app to clone ----
+# ---- dismiss first-run coach-mark / showcase tour (a dimmed spotlight overlay intercepts taps
+#      and is NOT reliably in the uiautomator dump, so tap through its ~6 steps unconditionally) ----
+for i in 1 2 3 4 5 6 7; do $AD shell input tap 160 300; sleep 1; done
+shot 04b-postcoach
+
+# ---- navigate to an app to clone (Apps card center ~94,400, or bottom-nav Apps) ----
 tap_match 'apps$|clone an app|installed apps|^apps' 05-apps
 sleep 2; shot 06-applist
 # pick a lightweight known AVD app (fallback chain); logs show the real list if all miss
@@ -87,7 +92,7 @@ for i in $(seq 1 30); do
   p=$($AD shell pidof "$PKG"|tr -d '\r')
   $AD shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1; $AD pull /sdcard/u.xml "$OUT/poll-$i.xml" >/dev/null 2>&1
   echo "clone-poll $i pid=$p"
-  if grep -qiE 'successfully cloned|clone.*complete|cloned app|install the clone|save the clone|share the clone' "$OUT/poll-$i.xml" 2>/dev/null; then RESULT="SUCCESS_UI"; break; fi
+  if grep -qiE 'successfully cloned|clone successful|cloned successfully|cloning (complete|finished|done)|clone complete|save cloned|install cloned' "$OUT/poll-$i.xml" 2>/dev/null; then RESULT="SUCCESS_UI"; break; fi
   if [ -z "$p" ]; then RESULT="PROCESS_DIED"; break; fi
   sleep 5
 done
