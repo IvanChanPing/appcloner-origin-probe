@@ -101,7 +101,7 @@ sleep 4; shot 12-cloning
 
 # ---- let the clone-BUILD run; watch for success UI or process death ----
 RESULT="INCONCLUSIVE"
-for i in $(seq 1 40); do
+for i in $(seq 1 12); do
   p=$($AD shell pidof "$PKG"|tr -d '\r')
   $AD shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1; $AD pull /sdcard/u.xml "$OUT/poll-$i.xml" >/dev/null 2>&1
   echo "clone-poll $i pid=$p"
@@ -129,4 +129,15 @@ echo "===== cloned output / packages ====="; $AD shell 'ls -la /sdcard/Download/
 $AD shell "su 0 sh -c 'cat /data/tombstones/tombstone_* 2>/dev/null'" > "$OUT/tombstone.txt" 2>/dev/null || true
 $AD pull /data/tombstones "$OUT/tombstones" 2>/dev/null || true
 wc -l "$OUT/tombstone.txt" 2>/dev/null || true
+# ---- if the clone-build hung (ANR), force a thread dump (SIGQUIT -> ART writes all thread stacks to
+#      /data/anr/) so the MAIN-thread stack shows exactly WHERE the clone-build is blocked. ----
+echo "===== ANR THREAD DUMP (main-thread stack = where clone-build hangs) ====="
+P=$($AD shell pidof "$PKG"|tr -d '\r')
+if [ -n "$P" ]; then $AD shell "su 0 kill -3 $P" 2>/dev/null || $AD shell "kill -3 $P" 2>/dev/null; sleep 4; fi
+$AD shell "su 0 sh -c 'cat /data/anr/* 2>/dev/null'" > "$OUT/anr_traces.txt" 2>/dev/null || true
+$AD pull /data/anr "$OUT/anr" 2>/dev/null || true
+echo "anr_traces lines: $(wc -l < "$OUT/anr_traces.txt" 2>/dev/null)"
+echo "--- main thread + appcloner frames ---"
+awk '/\"main\"/{m=1} m{print} /^$/{if(m)m=0}' "$OUT/anr_traces.txt" 2>/dev/null | head -50 | tee "$OUT/anr_main.txt"
+grep -aE 'at com.applisto|at applisto|libac_engine|librecovered|Native method|held by|waiting to lock' "$OUT/anr_traces.txt" 2>/dev/null | head -40 | tee -a "$OUT/anr_main.txt"
 echo "===== DONE result=$RESULT ====="
