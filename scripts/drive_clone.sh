@@ -79,11 +79,17 @@ $AD shell input tap 81 612; sleep 2; shot 06-applist
 # pick a lightweight known AVD app (fallback chain); logs show the real list if all miss
 tap_match 'native map|calculator|webview|clock|files|contacts|browser|calendar|camera|deskclock|messaging|gallery|chrome|maps' 07-pickapp
 sleep 2; shot 08-clonesettings
+# ---- the clone-settings screen has its OWN first-run tap-target showcase (spotlight on "Clone
+#      number" etc.) that eats the FAB tap. Walk it by tapping each settings-row target top->bottom,
+#      then tap the real "Clone app" FAB (bounds [234,556][290,612], center 262,584). ----
+for xy in "140 340" "140 410" "140 470" "140 528" "140 585"; do $AD shell input tap $xy; sleep 1; done
+shot 08b-postcoach2
 # ---- Clone app FAB (content-desc "Clone app") ----
 tap_match 'clone app' 09-clonefab
+[ -z "$(find_center 'clone app')" ] && { echo "[fab-fallback] tap 262 584"; $AD shell input tap 262 584; sleep 2; }
 sleep 2; shot 10-readcarefully
 # ---- "Read this carefully" confirm ----
-tap_match '^ok$|^continue$|proceed|^clone$|^yes$' 11-ok
+tap_match '^ok$|^continue$|^proceed$|^clone$|^yes$|understood|got it|i understand|^read' 11-ok
 sleep 4; shot 12-cloning
 
 # ---- let the clone-BUILD run; watch for success UI or process death ----
