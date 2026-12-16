@@ -91,9 +91,12 @@ shot 08b-postcoach2
 # ---- Clone app FAB (content-desc "Clone app"); tap once more explicitly in case the tour ate one ----
 tap_match 'clone app' 09-clonefab
 $AD shell input tap 262 584; sleep 2
-sleep 2; shot 10-readcarefully
-# ---- "Read this carefully" confirm ----
-tap_match '^ok$|^continue$|^proceed$|^clone$|^yes$|understood|got it|i understand|^read' 11-ok
+sleep 3; shot 10-readcarefully
+# ---- "Read this carefully" clone-confirm dialog -> OK starts the clone-build. uiautomator dumps the
+#      activity BENEATH this dialog (OK/Cancel not in the tree), so tap OK by COORDINATE: it is the
+#      blue button bottom-RIGHT at ~243,600 (Cancel is left ~148,600 -- must NOT hit that). ----
+tap_match '^ok$' 11-ok
+$AD shell input tap 243 600; sleep 2; echo "[tap] 11-ok-coord 243 600 (dialog OK)"
 sleep 4; shot 12-cloning
 
 # ---- let the clone-BUILD run; watch for success UI or process death ----
