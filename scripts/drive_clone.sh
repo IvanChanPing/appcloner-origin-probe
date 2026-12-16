@@ -106,7 +106,7 @@ RESULT="INCONCLUSIVE"
 # recurring ANR, and uiautomator dump HANGS during an ANR. So poll WITHOUT uiautomator: tap the ANR "Wait"
 # button position (160,381) blindly each cycle to keep the clone-build running, and watch for the produced
 # cloned APK (definitive success). The main thread IS progressing (CPU climbing), so be patient (~10 min).
-for i in $(seq 1 60); do
+for i in $(seq 1 9); do
   p=$($AD shell pidof "$PKG"|tr -d '\r')
   echo "clone-poll $i pid=$p"
   if [ -z "$p" ]; then RESULT="PROCESS_DIED"; break; fi
@@ -132,6 +132,22 @@ wc -l "$OUT/tombstone.txt" 2>/dev/null || true
 #      /data/anr/) so the MAIN-thread stack shows exactly WHERE the clone-build is blocked. ----
 echo "===== ANR THREAD DUMP (main-thread stack = where clone-build hangs) ====="
 P=$($AD shell pidof "$PKG"|tr -d '\r')
+# ---- KERNEL block-reason of the stalled clone: CPU-burning vs I/O vs lock/child-wait? (added 2026-12-16) ----
+if [ -n "$P" ]; then
+  cat > "$OUT/pcap.sh" <<'RCAP'
+P=$1
+echo "== main stat =="; cat /proc/$P/task/$P/stat 2>/dev/null; echo
+for t in /proc/$P/task/*; do tid=${t##*/}
+  echo "tid=$tid state=$(cut -d' ' -f3 $t/stat 2>/dev/null) wchan=$(cat $t/wchan 2>/dev/null) syscall=$(cat $t/syscall 2>/dev/null)"
+  head -8 $t/stack 2>/dev/null; echo ---
+done
+echo "== children/dex2oat =="; ps -A -o PID,PPID,RSS,NAME 2>/dev/null | grep -iE "dex2oat|applisto|appcloner" | grep -v grep
+echo "== clone fs (growth) =="; ls -laR /data/data/com.applisto.appclonez/cache /data/data/com.applisto.appclonez/files /storage/emulated/0/AppCloner /sdcard/AppCloner 2>/dev/null
+RCAP
+  $AD push "$OUT/pcap.sh" /data/local/tmp/pcap.sh >/dev/null 2>&1
+  echo "===== /proc BLOCK-REASON (pid=$P, while stalled) ====="
+  $AD shell "su 0 sh /data/local/tmp/pcap.sh $P" 2>/dev/null | tee "$OUT/proc_block.txt" | head -90
+fi
 if [ -n "$P" ]; then $AD shell "su 0 kill -3 $P" 2>/dev/null || $AD shell "kill -3 $P" 2>/dev/null; sleep 4; fi
 $AD shell "su 0 sh -c 'cat /data/anr/* 2>/dev/null'" > "$OUT/anr_traces.txt" 2>/dev/null || true
 $AD pull /data/anr "$OUT/anr" 2>/dev/null || true
