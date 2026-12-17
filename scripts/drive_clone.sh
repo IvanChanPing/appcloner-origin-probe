@@ -104,8 +104,11 @@ SPBIN=""; for c in /system/bin/simpleperf /apex/com.android.art/bin/simpleperf /
 echo "[simpleperf] bin=$SPBIN pid=$PID_CB"
 if [ -n "$SPBIN" ] && [ -n "$PID_CB" ]; then
   $AD shell "su 0 sh -c 'setprop security.perf_harden 0'" 2>/dev/null
-  ( $AD shell "su 0 $SPBIN record -p $PID_CB -g -f 1000 --duration 85 -o /data/local/tmp/perf.data" >"$OUT/sp_record.txt" 2>&1 & )
-  echo "[simpleperf] record started (85s, bg)"
+  $AD shell "su 0 $SPBIN list" > "$OUT/sp_events.txt" 2>&1   # which events the AVD supports (hw cpu-cycles is absent on emulators)
+  # run20 got 0 samples: default hw cpu-cycles can't open without a PMU on the AVD. Use software cpu-clock
+  # (hrtimer-based, always works). Verified: AOSP simpleperf docs + issuetracker 202719335 + perf_event_open(2).
+  ( $AD shell "su 0 $SPBIN record -e cpu-clock -p $PID_CB -g -f 1000 --duration 85 -o /data/local/tmp/perf.data" >"$OUT/sp_record.txt" 2>&1 & )
+  echo "[simpleperf] record started (85s, bg, -e cpu-clock, all threads of pid)"
 fi
 
 # ---- let the clone-BUILD run; watch for success UI or process death ----
@@ -145,11 +148,20 @@ P=$($AD shell pidof "$PKG"|tr -d '\r')
 if [ -n "$P" ]; then
   cat > "$OUT/pcap.sh" <<'RCAP'
 P=$1
-echo "== main stat =="; cat /proc/$P/task/$P/stat 2>/dev/null; echo
-for t in /proc/$P/task/*; do tid=${t##*/}
-  echo "tid=$tid state=$(cut -d' ' -f3 $t/stat 2>/dev/null) wchan=$(cat $t/wchan 2>/dev/null) syscall=$(cat $t/syscall 2>/dev/null)"
-  head -8 $t/stack 2>/dev/null; echo ---
+# PER-THREAD STATE + CPU TIMELINE: 6 rounds x ~3s. State/utime/stime parsed via awk after the LAST ") "
+# so a comm with spaces (e.g. "Signal Catcher") does NOT shift fields (run20 showed bogus "Catcher)" states).
+# Running(R) with GROWING utime = busy work; Sleeping(S)/wchan!=0 = actually waiting; flat utime = no progress.
+for round in 1 2 3 4 5 6; do
+  echo "===== round $round t=$(date +%s) ====="
+  for t in /proc/$P/task/*; do tid=${t##*/}
+    st=$(cat $t/stat 2>/dev/null); [ -z "$st" ] && continue
+    echo "$st" | awk -v tid=$tid '{p=index($0,") ");r=substr($0,p+2);split(r,a," ");printf "tid=%s state=%s utime=%s stime=%s",tid,a[1],a[12],a[13]}'
+    echo " comm=$(cat $t/comm 2>/dev/null) wchan=$(cat $t/wchan 2>/dev/null) syscall=$(cat $t/syscall 2>/dev/null)"
+  done
+  sleep 3
 done
+echo "== deepest kernel stacks per thread =="
+for t in /proc/$P/task/*; do tid=${t##*/}; [ -r $t/stat ] || continue; echo "--- tid=$tid comm=$(cat $t/comm 2>/dev/null) ---"; head -12 $t/stack 2>/dev/null; done
 echo "== children/dex2oat =="; ps -A -o PID,PPID,RSS,NAME 2>/dev/null | grep -iE "dex2oat|applisto|appcloner" | grep -v grep
 echo "== clone fs (growth) =="; ls -laR /data/data/com.applisto.appclonez/cache /data/data/com.applisto.appclonez/files /storage/emulated/0/AppCloner /sdcard/AppCloner 2>/dev/null
 RCAP
@@ -166,8 +178,8 @@ awk '/\"main\"/{m=1} m{print} /^$/{if(m)m=0}' "$OUT/anr_traces.txt" 2>/dev/null 
 grep -aE 'at com.applisto|at applisto|libac_engine|librecovered|Native method|held by|waiting to lock' "$OUT/anr_traces.txt" 2>/dev/null | head -40 | tee -a "$OUT/anr_main.txt"
 echo "===== simpleperf: hot DSO/symbol during clone-build (stripped -> offsets in perf.data) ====="
 if [ -n "$SPBIN" ]; then
-  $AD shell "su 0 $SPBIN report -i /data/local/tmp/perf.data --sort dso,symbol -n --percent-limit 0.3" 2>&1 | tee "$OUT/sp_report.txt" | head -70
-  $AD shell "su 0 $SPBIN report -i /data/local/tmp/perf.data --sort symbol -n --percent-limit 0.3" 2>&1 | tee -a "$OUT/sp_report.txt" | head -30
+  $AD shell "su 0 $SPBIN report -i /data/local/tmp/perf.data --sort tid,comm,dso,symbol -n --percent-limit 0.3" 2>&1 | tee "$OUT/sp_report.txt" | head -90
+  $AD shell "su 0 $SPBIN report -i /data/local/tmp/perf.data --sort dso,symbol -n --percent-limit 0.3" 2>&1 | tee -a "$OUT/sp_report.txt" | head -40
   $AD pull /data/local/tmp/perf.data "$OUT/perf.data" 2>/dev/null
   ls -l "$OUT/perf.data" 2>/dev/null
 fi
