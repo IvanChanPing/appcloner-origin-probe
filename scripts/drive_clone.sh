@@ -115,7 +115,7 @@ RESULT="INCONCLUSIVE"
 # recurring ANR, and uiautomator dump HANGS during an ANR. So poll WITHOUT uiautomator: tap the ANR "Wait"
 # button position (160,381) blindly each cycle to keep the clone-build running, and watch for the produced
 # cloned APK (definitive success). The main thread IS progressing (CPU climbing), so be patient (~10 min).
-for i in $(seq 1 9); do
+for i in $(seq 1 90); do
   p=$($AD shell pidof "$PKG"|tr -d '\r')
   echo "clone-poll $i pid=$p"
   if [ -z "$p" ]; then RESULT="PROCESS_DIED"; break; fi
