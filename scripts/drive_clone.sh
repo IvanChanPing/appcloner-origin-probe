@@ -58,7 +58,14 @@ $AD shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 \
 wait_pkg; sleep 5; shot 01-launch
 
 # ---- onboarding: terms + intro slides ----
-tap_match '^(i agree|agree|accept|ok|got it|i understand)$' 02-agree
+# Terms-of-Use gate (the Play image shows a real "I agree" gate): tap the located agree button
+# repeatedly until it is gone (past Terms). Robust to render timing and a re-shown Terms screen.
+for a in $(seq 1 12); do
+  c=$(find_center '^i agree$|^agree$|^accept$|^i understand$')
+  [ -z "$c" ] && break
+  echo "[agree-tap $a] $c"; $AD shell input tap $c; sleep 2
+done
+shot 02-agree
 for i in 1 2 3 4 5 6 7; do
   f=$(find_center 'finish|done|get started|start using|let.?s go|got it')
   if [ -n "$f" ]; then echo "[finish] $f"; $AD shell input tap $f; sleep 2; break; fi
