@@ -95,6 +95,8 @@ sleep 2; shot 08-clonesettings
 #      FAB so that once the tour is exhausted the FAB tap actually starts the clone.
 for pass in 1 2; do for xy in "140 340" "140 410" "140 470" "140 528" "140 585" "140 250" "262 584"; do $AD shell input tap $xy; sleep 1; done; done
 shot 08b-postcoach2
+# ---- T07: snapshot installed 3rd-party packages BEFORE the clone so a produced clone shows as a NEW pkg ----
+BEFORE=$($AD shell pm list packages -3 2>/dev/null | tr -d '\r' | sort); echo "[T07] pre-clone 3p packages:"; echo "$BEFORE"
 # ---- Clone app FAB (content-desc "Clone app"); tap once more explicitly in case the tour ate one ----
 tap_match 'clone app' 09-clonefab
 $AD shell input tap 262 584; sleep 2
@@ -130,11 +132,21 @@ for i in $(seq 1 90); do
   echo "clone-poll $i pid=$p"
   if [ -z "$p" ]; then RESULT="PROCESS_DIED"; break; fi
   $AD shell input tap 160 381      # "Wait" on any ANR dialog so the clone-build keeps going
+  # T07 (iii) self-destruct fired? (ACZ ledger shim present in this build) -> terminal
+  if $AD logcat -d 2>/dev/null | grep -qaE 'ACZEXIT .*engine exit\(\) requested|ACZSPAWN .*selfdestruct-thread'; then RESULT="SELF_DESTRUCT"; break; fi
+  # T07 (i) a NEW 3rd-party package == a produced+installed clone (authoritative positive, replaces the loose grep)
+  NOW=$($AD shell pm list packages -3 2>/dev/null | tr -d '\r' | sort)
+  NEW=$(comm -13 <(printf '%s\n' "$BEFORE") <(printf '%s\n' "$NOW"))
+  if [ -n "$NEW" ]; then echo "NEW_PKG=$NEW"; NP=$(printf '%s' "$NEW"|head -1|sed 's/^package://'); $AD shell pm path "$NP"; RESULT="CLONE_INSTALLED"; break; fi
+  # T07 also honor a produced output APK on disk
   CA=$($AD shell 'ls /storage/emulated/0/AppCloner/*.apk /sdcard/AppCloner/*.apk 2>/dev/null' | tr -d '\r')
-  if [ -n "$CA" ]; then echo "CLONED_APK=$CA"; RESULT="SUCCESS_APK"; break; fi
-  if $AD logcat -d 2>/dev/null | grep -qiE 'successfully cloned|clone.*complete|cloned app saved|wrote cloned|Cloned app written|clone finished'; then RESULT="SUCCESS_LOG"; break; fi
+  if [ -n "$CA" ]; then echo "CLONED_APK=$CA"; RESULT="CLONE_INSTALLED"; break; fi
   sleep 10
 done
+# T07 (ii) still inconclusive but process alive + ANR in logcat -> main-thread spin, not a produced clone
+if [ "$RESULT" = "INCONCLUSIVE" ] && [ -n "$($AD shell pidof "$PKG"|tr -d '\r')" ]; then
+  if $AD logcat -d 2>/dev/null | grep -qaE "ANR in $PKG|Input dispatching timed out.*$PKG"; then RESULT="SPIN_ANR"; fi
+fi
 echo "CLONE_RESULT=$RESULT" | tee "$OUT/result.txt"
 shot 13-final
 
