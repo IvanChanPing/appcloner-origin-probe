@@ -49,8 +49,8 @@ wait_pkg(){ local p; for i in $(seq 1 30); do p=$($AD shell pidof "$PKG"|tr -d '
 $AD shell am force-stop "$PKG" || true
 $AD logcat -c || true
 ( $AD logcat -v time > "$OUT/logcat.txt" 2>&1 & echo $! > /tmp/lc.pid )
-# [acz-ftrace] capture kill/tgkill syscalls that send the startup SIGKILL (AVD is rooted; no strace binary needed)
-$AD shell 'mount -t debugfs none /sys/kernel/debug 2>/dev/null; T=/sys/kernel/debug/tracing; echo 0 > $T/tracing_on; : > $T/trace; echo 1 > $T/events/syscalls/sys_enter_kill/enable 2>/dev/null; echo 1 > $T/events/syscalls/sys_enter_tgkill/enable 2>/dev/null; echo 1 > $T/events/syscalls/sys_enter_tkill/enable 2>/dev/null; echo 1 > $T/tracing_on; echo ftrace-ready' 2>&1 | tee "$OUT/ftrace-setup.txt"
+# [acz-ftrace] capture kill/tgkill syscalls that send the startup SIGKILL (AVD rooted; tracefs path varies)
+$AD shell 'mount -t tracefs nodev /sys/kernel/tracing 2>/dev/null; mount -t debugfs nodev /sys/kernel/debug 2>/dev/null; for T in /sys/kernel/tracing /sys/kernel/debug/tracing; do [ -w $T/tracing_on ] && { echo 0>$T/tracing_on; : >$T/trace; echo 1>$T/events/syscalls/sys_enter_kill/enable; echo 1>$T/events/syscalls/sys_enter_tgkill/enable; echo 1>$T/events/syscalls/sys_enter_tkill/enable; echo 1>$T/tracing_on; echo "ftrace-on:$T"; break; }; done; echo "tracefs=$T"' 2>&1 | tee "$OUT/ftrace-setup.txt"
 
 echo "===== installed launchable apps (clone targets) ====="
 $AD shell cmd package query-activities -a android.intent.action.MAIN -c android.intent.category.LAUNCHER 2>/dev/null | grep -oE '[a-zA-Z0-9_.]+/[a-zA-Z0-9_.]+' | sort -u | tee "$OUT/launchers.txt" | head -40
@@ -59,7 +59,7 @@ $AD shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 \
   || $AD shell am start -n "$PKG/com.applisto.appcloner.activity.StartActivity"
 wait_pkg; sleep 5; shot 01-launch
 # [acz-ftrace] dump kill-syscall trace (startup SIGKILL has fired by here) + AM exit-info
-$AD shell 'cat /sys/kernel/debug/tracing/trace' > "$OUT/ftrace_kill.txt" 2>&1
+$AD shell 'for T in /sys/kernel/tracing /sys/kernel/debug/tracing; do [ -r $T/trace ] && { cat $T/trace; break; }; done' > "$OUT/ftrace_kill.txt" 2>&1
 $AD shell "dumpsys activity exit-info $PKG" > "$OUT/exitinfo.txt" 2>&1
 grep -E "kill|tgkill|appclonez|signal" "$OUT/ftrace_kill.txt" | tail -40 || true
 
