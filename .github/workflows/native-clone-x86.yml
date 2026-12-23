@@ -52,6 +52,11 @@ jobs:
             echo "device abi:"; adb shell getprop ro.product.cpu.abi
             echo "installed clone abi primary:"; adb shell "pm dump ${{ github.event.inputs.pkg }} | grep -i primaryCpuAbi" || true
             bash scripts/drive_clone.sh "${{ github.event.inputs.pkg }}"
+            echo "=== capture tombstone + crash (diagnostic) ==="
+            adb pull /data/tombstones art/tombstones 2>/dev/null || true
+            adb shell "cat /data/tombstones/* 2>/dev/null" > art/tombstone.txt || true
+            adb logcat -b crash -d > art/crash-full.txt 2>&1 || true
+            adb logcat -d -b all 2>/dev/null | grep -aiE "appcloner|DEBUG|backtrace|#0[0-9]|libappcloner|SIGSEGV" > art/logcat-filtered.txt || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
