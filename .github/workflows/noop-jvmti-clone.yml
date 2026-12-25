@@ -64,7 +64,9 @@ jobs:
             # clone dialog, so there is ample time to attach before the clone-time crash.
             adb shell am start -n "$PKG/$ENTRY" || true
             sleep 5
-            APPUID=$(adb shell stat -c %u /data/data/$PKG 2>/dev/null | tr -d '\r')
+            APPUID=$(adb shell pm list packages -U 2>/dev/null | sed -n "s/^package:$PKG uid://p" | tr -d '\r')
+            [ -z "$APPUID" ] && APPUID=$(adb shell dumpsys package $PKG 2>/dev/null | grep -o 'userId=[0-9]*' | head -1 | cut -d= -f2 | tr -d '\r')
+            [ -z "$APPUID" ] && APPUID=$(adb shell stat -c %u /data/data/$PKG 2>/dev/null | tr -d '\r')
             echo "appuid=$APPUID pid=$(adb shell pidof $PKG | tr -d '\r')"
             adb shell "mkdir -p /data/data/$PKG/code_cache 2>/dev/null; cp /data/local/tmp/libaczexc.so /data/data/$PKG/code_cache/libaczexc.so; chown $APPUID:$APPUID /data/data/$PKG/code_cache/libaczexc.so; chmod 644 /data/data/$PKG/code_cache/libaczexc.so; ls -l /data/data/$PKG/code_cache/libaczexc.so"
             # attach: cmd activity on modern Android, am attach-agent as fallback
