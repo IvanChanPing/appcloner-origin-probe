@@ -2,12 +2,15 @@ name: appcloner-origin-probe
 on:
   workflow_dispatch:
     inputs:
+      apk_url:
+        description: "clone APK url to probe"
+        default: "https://204-168-163-118.sslip.io/trackers/static/appclonez-noop6ret-1798145130.apk"
       api:
         description: "AVD API level"
         default: "30"
       pkg:
         description: "package to probe"
-        default: "com.applisto.appcloner"
+        default: "com.applisto.appclonez"
 jobs:
   probe:
     runs-on: ubuntu-latest
@@ -39,7 +42,7 @@ jobs:
             sleep 5
             adb wait-for-device
             adb shell svc power stayon true || true
-            curl -fL -o original.apk "${{ secrets.APK_URL }}"
+            curl -fL -o original.apk "${{ github.event.inputs.apk_url }}"
             adb install -r --no-incremental original.apk || adb install -r original.apk
             adb shell getprop ro.product.cpu.abi
             V=$(frida --version); echo "tool-version=$V"; curl -fL -o fs.xz "https://github.com/frida/frida/releases/download/${V}/frida-server-${V}-android-x86_64.xz"
@@ -51,7 +54,7 @@ jobs:
             adb forward tcp:51820 tcp:51820
             adb logcat -c || true
             ( adb logcat -v time > logcat.txt 2>&1 & echo $! > logcat.pid )
-            timeout 120 frida -H 127.0.0.1:51820 -f "${{ github.event.inputs.pkg }}" -l hook/bypass-trace.js -o frida.out --runtime=v8 || true
+            timeout 120 frida -H 127.0.0.1:51820 -f "${{ github.event.inputs.pkg }}" -l hook/bypass-trace.js -l hook/capture_throw.js -o frida.out --runtime=v8 || true
             sleep 3
             kill "$(cat logcat.pid)" 2>/dev/null || true
             echo "===== frida.out ====="; cat frida.out || true
