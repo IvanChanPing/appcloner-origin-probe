@@ -51,6 +51,16 @@ jobs:
             adb root || true
             sleep 5
             adb wait-for-device
+            # Make zygote SECCOMP-FREE so the engine's anti-frida RAW access() (x86_64 syscall 21,
+            # otherwise SIGSYS-killed by the app seccomp filter -> clone dies at startup under frida)
+            # is allowed; this also drops SELinux to permissive so the engine's setattr on base.apk
+            # succeeds. userdebug-only (adb root works). Source: Android "Seccomp filter in Android O"
+            # doc -> setenforce 0 + restart framework => no seccomp policy installed into zygote.
+            adb shell setenforce 0 || true
+            adb shell stop; adb shell start
+            adb wait-for-device
+            timeout 220 adb shell 'while [ "$(getprop sys.boot_completed)" != "1" ]; do sleep 2; done'; echo "reboot done boot=$(adb shell getprop sys.boot_completed | tr -d '\r')"
+            adb shell setenforce 0 || true; echo "getenforce=$(adb shell getenforce | tr -d '\r')"
             adb shell svc power stayon true || true
             curl -fL -o clone.apk "$APK_URL"
             adb install -r --no-incremental clone.apk || adb install -r clone.apk
