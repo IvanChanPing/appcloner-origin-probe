@@ -22,7 +22,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
-      APK_URL: "https://204-168-163-118.sslip.io/trackers/static/appclonez-noop6ret-dbg.apk"
+      APK_URL: "https://204-168-163-118.sslip.io/trackers/static/appclonez-faccessat-dbg.apk"
       AGENT_URL: "https://204-168-163-118.sslip.io/trackers/static/libaczexc.so"
       TARGET_URL: "https://204-168-163-118.sslip.io/clone-target.apk"
       PKG: "com.applisto.appclonez"
