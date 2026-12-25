@@ -58,22 +58,19 @@ jobs:
             adb install -r target.apk || adb install -r -g target.apk || true
             adb shell getprop ro.product.cpu.abi
             # frida-server (version-matched to the installed frida-tools)
-            V=$(frida --version); echo "frida=$V"
-            curl -fL -o fs.xz "https://github.com/frida/frida/releases/download/${V}/frida-server-${V}-android-x86_64.xz"
-            unxz fs.xz
+            # NOTE: android-emulator-runner runs each script LINE as a separate `sh -c`, so a shell
+            # var set on one line is EMPTY on the next (only workflow env: vars persist). Keep $V and
+            # its curl on ONE line, else the URL becomes .../download//frida-server--... -> 404.
+            V=$(frida --version); echo "frida=$V"; curl -fL -o fs.xz "https://github.com/frida/frida/releases/download/$V/frida-server-$V-android-x86_64.xz" && unxz fs.xz && ls -l fs
             adb push fs /data/local/tmp/fs0
             adb shell "su 0 chmod 755 /data/local/tmp/fs0 || chmod 755 /data/local/tmp/fs0"
             adb shell '( /data/local/tmp/fs0 -l 0.0.0.0:51820 || su 0 /data/local/tmp/fs0 -l 0.0.0.0:51820 ) >/dev/null 2>&1 &' &
             sleep 6
             adb forward tcp:51820 tcp:51820
             adb logcat -c || true
-            # spawn the clone under frida, KEPT ALIVE (no timeout) so the hooks stay while I hand-drive
-            nohup frida -H 127.0.0.1:51820 -f "$PKG" -l hook/bypass-trace.js -l hook/capture_throw.js -o frida.out --runtime=v8 >frida-cli.log 2>&1 &
-            echo "frida launched pid=$!"
-            sleep 10
-            cat frida.out 2>/dev/null || true
-            # drive by hand via the emu tool; this blocks up to ~15 min / until `emu quit`
-            python3 tools/live_session.py
+            # spawn the clone under frida + drive it ON ONE LINE (per-line sh -c): frida backgrounded in
+            # THIS shell stays alive for the whole drive; sleep lets it spawn+hook before the driver runs.
+            ( frida -H 127.0.0.1:51820 -f "$PKG" -l hook/bypass-trace.js -l hook/capture_throw.js -o frida.out --runtime=v8 >frida-cli.log 2>&1 & ) ; sleep 12 ; echo "--- frida.out after spawn ---" ; cat frida.out 2>/dev/null || true ; python3 tools/live_session.py
             echo "===== final frida.out ====="; cat frida.out 2>/dev/null || true
             adb pull /data/tombstones ./tombstones 2>/dev/null || true
       - uses: actions/upload-artifact@v4
