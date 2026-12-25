@@ -1,0 +1,90 @@
+# FIXEDKEYOK: builds NOTHING — installs a prebuilt fixed-key-signed APK + a prebuilt JVMTI agent .so;
+# no gradle/flutter build, so no keystore step is applicable.
+#
+# noop-jvmti-clone — attach a JVMTI Exception-event agent (libaczexc.so) to the NO-OP App Cloner build
+# (com.applisto.appclonez) that reaches the clone dialog and dies at libac_engine+0x4e1f8e, to NAME the
+# Java method the engine's direct env->CallObjectMethod throws on (which ACZTHROW/Frida could not — see
+# whole-app-20261104/CHANGES_AND_FINDINGS.md D-103/D-104). JVMTI attaches at the ART level (not ptrace,
+# not a Frida thread-scan, does not flip isDebuggerConnected), feasible because this AVD is
+# ro.debuggable=1 + root. Hand-driven via tools/live_session.py (NOT scripted taps / drive_clone.sh).
+# MAKE-OR-BREAK, observable in the run: does logcat show "ACZEXC AGENT ATTACHED"? If absent, attach was
+# refused on this release app -> pivot (repackage-debuggable / jdb). The LAST ACZEXC line before the
+# SIGSEGV names the throwing Java method+exception to fix.
+name: noop-jvmti-clone (hand-driven, JVMTI exception capture)
+on:
+  push:
+    branches:
+      - "noopjvmti/**"
+permissions:
+  contents: read
+jobs:
+  noop-jvmti-clone:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      APK_URL: "https://204-168-163-118.sslip.io/trackers/static/ac-aczthrow-dc102784.apk"
+      AGENT_URL: "https://204-168-163-118.sslip.io/trackers/static/libaczexc.so"
+      TARGET_URL: "https://204-168-163-118.sslip.io/clone-target.apk"
+      PKG: "com.applisto.appclonez"
+      ENTRY: "com.applisto.appcloner.activity.StartActivity"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: No-op JVMTI clone session on rooted x86_64 AVD (driven live via emu)
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          arch: x86_64
+          target: default
+          force-avd-creation: true
+          emulator-options: -no-window -gpu swiftshader -no-snapshot -noaudio -no-boot-anim -camera-back none -feature -Vulkan
+          disable-animations: true
+          script: |
+            set -x
+            adb wait-for-device; adb root || true; sleep 5; adb wait-for-device
+            # SELinux permissive so the clone engine's fs ops are not EPERM'd on the AVD (test-env only).
+            adb shell setenforce 0 || true; echo "getenforce=$(adb shell getenforce | tr -d '\r')"
+            adb shell svc power stayon true || true
+            curl -fL -o clone.apk "$APK_URL"; ls -l clone.apk
+            adb install -r --no-incremental clone.apk || adb install -r clone.apk
+            curl -fL -o target.apk "$TARGET_URL"; adb install -r target.apk || adb install -r -g target.apk || true
+            curl -fL -o libaczexc.so "$AGENT_URL"; ls -l libaczexc.so
+            adb push libaczexc.so /data/local/tmp/libaczexc.so
+            echo "device abi:"; adb shell getprop ro.product.cpu.abi
+            echo "ro.debuggable:"; adb shell getprop ro.debuggable
+            adb logcat -c || true
+            # launch the app's entry activity (scripted start only — no screen coordinates here), then
+            # attach the JVMTI agent to the running process. The no-op build is stable for ~3 min to the
+            # clone dialog, so there is ample time to attach before the clone-time crash.
+            adb shell am start -n "$PKG/$ENTRY" || true
+            sleep 5
+            APPUID=$(adb shell stat -c %u /data/data/$PKG 2>/dev/null | tr -d '\r')
+            echo "appuid=$APPUID pid=$(adb shell pidof $PKG | tr -d '\r')"
+            adb shell "mkdir -p /data/data/$PKG/code_cache 2>/dev/null; cp /data/local/tmp/libaczexc.so /data/data/$PKG/code_cache/libaczexc.so; chown $APPUID:$APPUID /data/data/$PKG/code_cache/libaczexc.so; chmod 644 /data/data/$PKG/code_cache/libaczexc.so; ls -l /data/data/$PKG/code_cache/libaczexc.so"
+            # attach: cmd activity on modern Android, am attach-agent as fallback
+            adb shell cmd activity attach-agent "$PKG" "/data/data/$PKG/code_cache/libaczexc.so" 2>&1 | tee attach.out || true
+            grep -qi 'not debuggable\|SecurityException\|failure\|error' attach.out && echo "ATTACH-MAYBE-REFUSED (see attach.out)" || true
+            adb shell am attach-agent "$PKG" "/data/data/$PKG/code_cache/libaczexc.so" 2>&1 | tee -a attach.out || true
+            echo "=== early ACZEXC (attach confirm) ==="; adb logcat -d | grep -a ACZEXC | head -8 || echo "no ACZEXC yet (attach may have failed)"
+            # hand-drive the clone via ~/.claude/tools/emu (look -> tap -> look)
+            python3 tools/live_session.py
+            echo "=== capture result ==="
+            mkdir -p art; cp attach.out art/attach.out 2>/dev/null || true
+            adb shell "dumpsys activity exit-info $PKG" > art/exitinfo.txt 2>&1 || true; tail -30 art/exitinfo.txt
+            adb pull /data/tombstones art/tombstones 2>/dev/null || true
+            adb shell "cat /data/tombstones/* 2>/dev/null" > art/tombstone.txt 2>&1 || true
+            adb logcat -d > art/logcat.txt 2>&1 || true
+            grep -a ACZEXC art/logcat.txt > art/aczexc.txt 2>&1 || true
+            echo "ACZEXC total lines: $(wc -l < art/aczexc.txt 2>/dev/null); last 30:"; tail -30 art/aczexc.txt 2>/dev/null
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: noop-jvmti-output
+          path: art/
+          if-no-files-found: ignore
