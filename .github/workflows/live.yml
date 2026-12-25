@@ -1,0 +1,88 @@
+# Live App Cloner clone session UNDER FRIDA, driven by hand one action at a time (owner's
+# no-blind-tap rule). Starts on a push to a live/** branch. Boots the SAME rooted AVD as probe.yml
+# (api-30 x86_64 default), installs the clone APK + a clone-target app, starts frida-server, then
+# spawns the clone under frida with the Java-bypass + native __cxa_throw capture hooks KEPT ALIVE
+# (no 120s cap), and runs tools/live_session.py so I drive it via the `emu` tool and read frida.out
+# live (re-uploaded to the box as appclonez-frida.out). Purpose: NAME the engine's C++/Java throw
+# at libac_engine.so+0x4e1f8e (D-090 route 1). No build step -> no keystore needed (FIXEDKEYOK:
+# installs a prebuilt, already-signed clone APK; builds nothing).
+name: Live emulator (frida capture)
+
+on:
+  push:
+    branches:
+      - "live/**"
+
+permissions:
+  contents: read
+
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      LIVE_BOX: "https://204-168-163-118.sslip.io"
+      APK_URL: "https://204-168-163-118.sslip.io/trackers/static/appclonez-noop6ret-1798145130.apk"
+      TARGET_URL: "https://204-168-163-118.sslip.io/clone-target.apk"
+      PKG: "com.applisto.appclonez"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Instrumentation tools
+        run: pip install frida-tools
+      - name: Live clone session on rooted x86_64 AVD
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          arch: x86_64
+          target: default
+          force-avd-creation: true
+          emulator-options: -no-window -gpu swiftshader -no-snapshot -noaudio -no-boot-anim -camera-back none -feature -Vulkan
+          disable-animations: true
+          script: |
+            set -x
+            adb wait-for-device
+            adb root || true
+            sleep 5
+            adb wait-for-device
+            adb shell svc power stayon true || true
+            curl -fL -o clone.apk "$APK_URL"
+            adb install -r --no-incremental clone.apk || adb install -r clone.apk
+            curl -fL -o target.apk "$TARGET_URL"
+            adb install -r target.apk || adb install -r -g target.apk || true
+            adb shell getprop ro.product.cpu.abi
+            # frida-server (version-matched to the installed frida-tools)
+            V=$(frida --version); echo "frida=$V"
+            curl -fL -o fs.xz "https://github.com/frida/frida/releases/download/${V}/frida-server-${V}-android-x86_64.xz"
+            unxz fs.xz
+            adb push fs /data/local/tmp/fs0
+            adb shell "su 0 chmod 755 /data/local/tmp/fs0 || chmod 755 /data/local/tmp/fs0"
+            adb shell '( /data/local/tmp/fs0 -l 0.0.0.0:51820 || su 0 /data/local/tmp/fs0 -l 0.0.0.0:51820 ) >/dev/null 2>&1 &' &
+            sleep 6
+            adb forward tcp:51820 tcp:51820
+            adb logcat -c || true
+            # spawn the clone under frida, KEPT ALIVE (no timeout) so the hooks stay while I hand-drive
+            nohup frida -H 127.0.0.1:51820 -f "$PKG" -l hook/bypass-trace.js -l hook/capture_throw.js -o frida.out --runtime=v8 >frida-cli.log 2>&1 &
+            echo "frida launched pid=$!"
+            sleep 10
+            cat frida.out 2>/dev/null || true
+            # drive by hand via the emu tool; this blocks up to ~15 min / until `emu quit`
+            python3 tools/live_session.py
+            echo "===== final frida.out ====="; cat frida.out 2>/dev/null || true
+            adb pull /data/tombstones ./tombstones 2>/dev/null || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: live-frida
+          path: |
+            frida.out
+            frida-cli.log
+            live-logcat.txt
+            tombstones/
+          if-no-files-found: ignore
