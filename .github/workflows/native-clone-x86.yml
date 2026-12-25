@@ -44,7 +44,9 @@ jobs:
             echo "=== Path1: make clone-app domain permissive (global stays Enforcing) ==="
             curl -fL -o mp "https://204-168-163-118.sslip.io/trackers/static/magiskpolicy-x86_64"
             adb push mp /data/local/tmp/mp && adb shell chmod 755 /data/local/tmp/mp
-            adb shell /data/local/tmp/mp --live 'permissive untrusted_app_27'; echo "mp exit=$?"
+            printf 'permissive untrusted_app_27\n' > rule.txt && adb push rule.txt /data/local/tmp/rule.txt
+            adb shell /data/local/tmp/mp --live --apply /data/local/tmp/rule.txt; echo "mp exit=$?"
+            adb shell /data/local/tmp/mp --print-rules 2>/dev/null | grep -i "permissive untrusted_app_27" | head -1 || echo "RULE-NOT-FOUND"
             echo "getenforce (expect Enforcing):"; adb shell getenforce
             curl -fL -o clone.apk "${{ github.event.inputs.apk_url }}"
             ls -la clone.apk
