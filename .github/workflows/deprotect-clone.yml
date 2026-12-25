@@ -25,7 +25,7 @@ jobs:
     timeout-minutes: 60
     env:
       LIVE_BOX: "https://204-168-163-118.sslip.io"
-      APK_URL: "https://204-168-163-118.sslip.io/trackers/static/appcloner-deprotect-1798208031.apk"
+      APK_URL: "https://204-168-163-118.sslip.io/trackers/static/appcloner-pathb-1798212621.apk"
       TARGET_URL: "https://204-168-163-118.sslip.io/clone-target.apk"
       PKG: "com.applisto.appcloner"
     steps:
