@@ -59,6 +59,14 @@ jobs:
             echo "device abi:"; adb shell getprop ro.product.cpu.abi
             echo "ro.debuggable:"; adb shell getprop ro.debuggable
             adb logcat -c || true
+            adb logcat -G 16M || true
+            # DURABLE CAPTURE (extreme-diagnostics): stream the agent's throws to a FILE for the WHOLE run,
+            # immune to the logcat ring-buffer rollover that lost every ACZEXC last run (reading `logcat -d`
+            # at the END => the ~8 min + ANR flood had already evicted the lines). The LAST uncaught ACZEXC
+            # before the ACZSTACK exit / crash in this stream names the Java method the engine throws on.
+            mkdir -p art
+            nohup adb logcat -v threadtime ACZEXC:V ACZSTACK:V AndroidRuntime:E DEBUG:V '*:S' > art/aczexc_stream.txt 2>&1 &
+            echo "aczexc durable stream started (pid $!)"
             # launch the app's entry activity (scripted start only — no screen coordinates here), then
             # attach the JVMTI agent to the running process. The no-op build is stable for ~3 min to the
             # clone dialog, so there is ample time to attach before the clone-time crash.
