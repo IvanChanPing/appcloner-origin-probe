@@ -1,0 +1,72 @@
+name: clone-egress-trace
+# Boot the clone on a KVM-accelerated x86_64 emulator and capture EVERY outbound
+# network call at the host level via the emulator's own -tcpdump (immune to any
+# in-app anti-hook / anti-tamper, since it taps the emulated NIC, not the process).
+# Also grabs logcat + exit-info + tombstones so we can see whether the DexProtector
+# anti-emulator self-destruct still fires on the current build, and when.
+on:
+  workflow_dispatch:
+    inputs:
+      apk_url:
+        description: "URL of the clone APK to install"
+        required: true
+      pkg:
+        description: "package name"
+        default: "com.applisto.appclonez"
+      trace_seconds:
+        description: "how long to let it run while capturing packets"
+        default: "150"
+jobs:
+  egress:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Capture egress on emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          arch: x86_64
+          target: default
+          force-avd-creation: true
+          emulator-options: -no-window -gpu swiftshader -no-snapshot -noaudio -no-boot-anim -camera-back none -feature -Vulkan -tcpdump ${{ github.workspace }}/net.pcap
+          disable-animations: true
+          script: |
+            set -x
+            adb wait-for-device; adb root || true; sleep 5; adb wait-for-device
+            adb shell svc power stayon true || true
+            adb shell setenforce 0 || adb shell su 0 setenforce 0 || true
+            adb shell getenforce || true
+            curl -fL -o clone.apk "${{ github.event.inputs.apk_url }}"
+            ls -la clone.apk
+            adb install -r -g --no-incremental clone.apk || adb install -r clone.apk
+            adb shell pm path "${{ github.event.inputs.pkg }}" || true
+            adb shell getprop ro.product.cpu.abi
+            adb logcat -c || true
+            ( adb logcat -v time > logcat.txt 2>&1 & echo $! > logcat.pid )
+            # Launch the app the normal way (no Frida) so nothing can trip an anti-hook path.
+            adb shell monkey -p "${{ github.event.inputs.pkg }}" -c android.intent.category.LAUNCHER 1 || true
+            echo "===== launched, capturing ${{ github.event.inputs.trace_seconds }}s ====="
+            sleep "${{ github.event.inputs.trace_seconds }}"
+            echo "===== still alive? ====="; adb shell pidof "${{ github.event.inputs.pkg }}" || echo "PROCESS_NOT_RUNNING"
+            sleep 2; kill "$(cat logcat.pid)" 2>/dev/null || true
+            echo "===== EXIT-INFO ====="; adb shell dumpsys activity exit-info "${{ github.event.inputs.pkg }}" 2>/dev/null | head -60 || true
+            echo "===== tombstones ====="; adb shell "su 0 ls -la /data/tombstones/" || true
+            adb pull /data/tombstones ./tombstones 2>/dev/null || true
+            # flush/settle so the pcap on the host is fully written
+            adb emu kill || true
+            sleep 3
+            ls -la "${{ github.workspace }}/net.pcap" || echo "NO PCAP"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: egress-trace-output
+          path: |
+            net.pcap
+            logcat.txt
+            tombstones/
+          if-no-files-found: ignore

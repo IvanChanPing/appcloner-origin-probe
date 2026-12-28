@@ -1,0 +1,53 @@
+# FIXEDKEYOK: builds NOTHING; curls a prebuilt APK and installs it. No gradle/flutter/keystore step.
+# native-clone-play — Codex-directed CONTROL: drive the clone on a fresh Google Play system-image AVD
+# (release-signed image, NO adb root, NO permissive SELinux, NO instrumentation) = a normal, supported
+# Android environment. Goal: does STOCK App Cloner complete a clone on a supported env (the baseline
+# Codex requires before attributing anything to our reconstruction).
+name: native-clone-play
+on:
+  workflow_dispatch:
+    inputs:
+      apk_url:
+        description: "URL of the APK to install"
+        required: true
+        default: "https://204-168-163-118.sslip.io/trackers/static/appcloner-4.0.10-ORIGINAL.apk"
+      pkg:
+        description: "package name"
+        default: "com.applisto.appcloner"
+jobs:
+  native-clone-play:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Drive clone on Google Play AVD (unrooted, supported env)
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          arch: x86_64
+          target: google_apis_playstore
+          force-avd-creation: true
+          emulator-options: -no-window -gpu swiftshader -no-snapshot -noaudio -no-boot-anim -camera-back none -feature -Vulkan
+          disable-animations: true
+          script: |
+            set -x
+            adb wait-for-device
+            adb shell svc power stayon true || true
+            curl -fL -o clone.apk "${{ github.event.inputs.apk_url }}"
+            ls -la clone.apk
+            adb install -r -g --no-incremental clone.apk || adb install -r clone.apk
+            curl -fL -o target.apk "https://204-168-163-118.sslip.io/clone-target.apk"
+            adb install -r target.apk || adb install -r -g target.apk || true
+            echo "device abi:"; adb shell getprop ro.product.cpu.abi
+            echo "build tags/type (Play image = release-keys/user):"; adb shell getprop ro.build.tags; adb shell getprop ro.build.type
+            bash scripts/drive_clone.sh "${{ github.event.inputs.pkg }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-clone-play-output
+          path: art/
+          if-no-files-found: ignore
