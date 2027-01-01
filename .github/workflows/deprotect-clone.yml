@@ -57,6 +57,11 @@ jobs:
             # on userdebug (adb root works).
             adb shell setenforce 0 || true; echo "getenforce=$(adb shell getenforce | tr -d '\r')"
             adb shell svc power stayon true || true
+            # keep Play Store/package verifier from scanning and clearing our sideloaded test app mid-session
+            adb shell settings put global package_verifier_enable 0 || true
+            adb shell settings put global verifier_verify_adb_installs 0 || true
+            adb shell pm disable-user --user 0 com.android.vending || true
+            adb shell am force-stop com.android.vending || true
             curl -fL -o clone.apk "$APK_URL"; ls -l clone.apk
             adb install -r --no-incremental clone.apk || adb install -r clone.apk
             curl -fL -o target.apk "$TARGET_URL"
