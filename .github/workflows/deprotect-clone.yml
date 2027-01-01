@@ -73,8 +73,7 @@ jobs:
             python3 tools/live_session.py
             echo "=== capture result ==="
             mkdir -p art
-            CLONE_APK=$(adb shell "pm path com.iosmaps.renderer.dema 2>/dev/null | head -1" | tr -d '\r' | sed 's/^package://')
-            if [ -n "$CLONE_APK" ]; then adb pull "$CLONE_APK" art/clone.apk || true; fi
+            CLONE_APK=$(adb shell "pm path com.iosmaps.renderer.dema 2>/dev/null | head -1" | tr -d '\r' | sed 's/^package://'); if [ -n "$CLONE_APK" ]; then adb pull "$CLONE_APK" art/clone.apk || true; fi
             echo "CLONE_OUTPUTS:" > art/clone-outputs.txt; adb shell "ls -la /sdcard/AppCloner/ 2>/dev/null; pm list packages | grep -i clone" >> art/clone-outputs.txt 2>&1; cat art/clone-outputs.txt
             adb shell "dumpsys activity exit-info $PKG" > art/exitinfo.txt 2>&1 || true; tail -40 art/exitinfo.txt
             adb pull /data/tombstones art/tombstones 2>/dev/null || true
