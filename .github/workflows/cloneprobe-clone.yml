@@ -1,0 +1,107 @@
+# FIXEDKEYOK: installs prebuilt APKs only, builds nothing; Clone Probe is already fixed-key signed.
+#
+# cloneprobe-clone - hand-driven GitHub AVD session that installs the deprotected App Cloner
+# builder and Clone Probe, captures an original baseline report, loads an all-options settings
+# JSON in App Cloner, then lets the operator clone Clone Probe with emu and captures artifacts.
+name: cloneprobe-clone
+
+on:
+  workflow_dispatch:
+    inputs:
+      settings_file:
+        description: "clone settings JSON filename in cloneprobe/settings/"
+        default: "all-options.json"
+      probe_url:
+        description: "Clone Probe APK URL"
+        default: "https://204-168-163-118.sslip.io/trackers/static/cloneprobe-debug.apk"
+      builder_url:
+        description: "App Cloner builder APK URL"
+        default: "https://204-168-163-118.sslip.io/trackers/static/appcloner-4013-deprotect.apk"
+      builder_pkg:
+        description: "App Cloner builder package"
+        default: "com.applisto.appcloner"
+
+permissions:
+  contents: read
+
+jobs:
+  cloneprobe-clone:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      LIVE_BOX: "https://204-168-163-118.sslip.io"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Clone Probe session on GitHub AVD
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          arch: x86_64
+          target: google_apis_playstore
+          force-avd-creation: true
+          emulator-options: -no-window -gpu swiftshader -no-snapshot -noaudio -no-boot-anim -camera-back none -feature -Vulkan
+          disable-animations: true
+          script: |
+            set -x
+            adb wait-for-device
+            adb root || true
+            sleep 5
+            adb wait-for-device
+            adb shell setenforce 0 || true
+            adb shell svc power stayon true || true
+            adb shell settings put global package_verifier_enable 0 || true
+            adb shell settings put global verifier_verify_adb_installs 0 || true
+            adb shell pm disable-user --user 0 com.android.vending || true
+            adb shell am force-stop com.android.vending || true
+            mkdir -p art
+            # Probe APK first, then baseline run of the uncloned original
+            curl -fL -o probe.apk "${{ github.event.inputs.probe_url }}"; ls -l probe.apk; sha256sum probe.apk | tee art/probe.sha256
+            adb install -r -g --no-incremental probe.apk || adb install -r -g probe.apk
+            adb logcat -c || true
+            adb shell am start -n com.cloneprobe.sensor/.MainActivity || true
+            sleep 35
+            adb logcat -d > art/original-logcat.txt 2>&1 || true
+            adb shell screencap -p /sdcard/original-screen.png || true
+            adb pull /sdcard/original-screen.png art/original-screen.png || true
+            adb shell "ls -la /sdcard/Download/" > art/original-download-list.txt 2>&1 || true
+            adb shell "for f in /sdcard/Download/cloneprobe-report-com.cloneprobe.sensor*.json; do cat \"\$f\"; done" > art/original-report.json 2>&1 || true
+            adb shell am force-stop com.cloneprobe.sensor || true
+            # Builder APK + settings file on Downloads
+            curl -fL -o builder.apk "${{ github.event.inputs.builder_url }}"; ls -l builder.apk; sha256sum builder.apk | tee art/builder.sha256
+            adb install -r --no-incremental builder.apk || adb install -r builder.apk
+            adb push "cloneprobe/settings/${{ github.event.inputs.settings_file }}" /sdcard/Download/all-options.json
+            adb logcat -c || true
+            adb shell am start -n "${{ github.event.inputs.builder_pkg }}/com.applisto.appcloner.activity.StartActivity" || true
+            python3 tools/live_session.py
+            echo "=== capture result ==="
+            adb shell "ls -la /sdcard/Download/" > art/download-list.txt 2>&1 || true
+            for f in $(adb shell "ls /sdcard/Download/ 2>/dev/null" | tr -d '\r' | grep -E 'cloneprobe-report.*\.json$'); do
+              adb pull "/sdcard/Download/$f" "art/$f" || true
+            done
+            adb shell "ls -la /sdcard/AppCloner/" > art/appcloner-dir.txt 2>&1 || true
+            adb shell "pm list packages | grep -i cloneprobe" | tee art/probe-packages.txt || true
+            for p in $(adb shell "pm list packages | grep -i cloneprobe" | tr -d '\r' | sed 's/^package://' | grep -v '^com.cloneprobe.sensor$'); do
+              CP=$(adb shell "pm path $p 2>/dev/null | head -1" | tr -d '\r' | sed 's/^package://')
+              if [ -n "$CP" ]; then adb pull "$CP" "art/clone-$p.apk" || true; fi
+              adb shell "dumpsys activity exit-info $p" > "art/exitinfo-$p.txt" 2>&1 || true
+              adb shell "dumpsys package $p" > "art/package-$p.txt" 2>&1 || true
+            done
+            adb shell screencap -p /sdcard/clone-screen.png || true
+            adb pull /sdcard/clone-screen.png art/clone-screen.png || true
+            adb shell "dumpsys activity exit-info ${{ github.event.inputs.builder_pkg }}" > art/exitinfo-builder.txt 2>&1 || true
+            adb shell "cat /data/tombstones/* 2>/dev/null" > art/tombstone.txt 2>&1 || true
+            adb logcat -d > art/logcat.txt 2>&1 || true
+            adb logcat -b crash -d > art/crash.txt 2>&1 || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cloneprobe-clone-output
+          path: art/
+          if-no-files-found: ignore
