@@ -35,7 +35,7 @@ jobs:
           mkdir -p build/gen build/classes build/dex art
           "$BT/aapt2" compile --dir cloneprobe/src/res -o build/res.zip
           "$BT/aapt2" link -o build/base.apk -I "$PLATFORM/android.jar" \
-            --manifest cloneprobe/src/AndroidManifest.xml -R build/res.zip \
+            --manifest cloneprobe/src/AndroidManifest.xml build/res.zip \
             --java build/gen --min-sdk-version 23 --target-sdk-version 30
           find cloneprobe/src/com -name '*.java' > build/sources.txt
           find build/gen -name '*.java' >> build/sources.txt
