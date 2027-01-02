@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Clone Probe: diagnostic target app cloned with App Cloner options.
+     Declares a broad permission set, one custom permission, an activity, a
+     non-exported second activity, a service, an exported receiver and a
+     content provider so App Cloner's manifest/permission/component rewrites and
+     runtime hooks can be observed. targetSdk 30 keeps cleartext network probes
+     and legacy external storage behavior usable on the API 30 test AVD. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.cloneprobe.sensor"
+    android:versionCode="1"
+    android:versionName="1.0.0">
+
+    <uses-sdk android:minSdkVersion="23" android:targetSdkVersion="30" />
+
+    <permission
+        android:name="com.cloneprobe.sensor.permission.CUSTOM"
+        android:protectionLevel="normal" />
+
+    <uses-permission android:name="com.cloneprobe.sensor.permission.CUSTOM" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+    <uses-permission android:name="android.permission.READ_PHONE_NUMBERS" />
+    <uses-permission android:name="android.permission.READ_SMS" />
+    <uses-permission android:name="android.permission.RECEIVE_SMS" />
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <uses-permission android:name="android.permission.READ_CALL_LOG" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.GET_ACCOUNTS" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="com.google.android.providers.gsf.permission.READ_GSERVICES" />
+
+    <application
+        android:allowBackup="true"
+        android:icon="@drawable/ic_probe"
+        android:label="@string/app_name"
+        android:requestLegacyExternalStorage="true"
+        android:theme="@android:style/Theme.Material.Light.NoActionBar"
+        android:usesCleartextTraffic="true">
+
+        <meta-data
+            android:name="com.cloneprobe.meta"
+            android:value="original-meta-value" />
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="cloneprobe" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".MainActivity$SecondActivity"
+            android:exported="false" />
+
+        <service
+            android:name=".ProbeService"
+            android:exported="false" />
+
+        <receiver
+            android:name=".ProbeReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="com.cloneprobe.START_BC" />
+                <action android:name="com.cloneprobe.PAUSE_BC" />
+                <action android:name="com.cloneprobe.RESUME_BC" />
+                <action android:name="com.cloneprobe.EXIT_BC" />
+            </intent-filter>
+        </receiver>
+
+        <provider
+            android:name=".MainActivity$ProbeProvider"
+            android:authorities="com.cloneprobe.sensor.provider"
+            android:exported="false" />
+    </application>
+</manifest>

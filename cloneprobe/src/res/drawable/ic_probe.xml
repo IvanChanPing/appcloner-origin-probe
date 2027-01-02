@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Simple green circle with a blue center; App Cloner icon options replace,
+     tint, flip, sepia or generate this icon, and Clone Probe records the icon's
+     PNG hash and shows it in its own UI. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FF00AA44"
+        android:pathData="M54,10a44,44 0 1,0 0.1,0z" />
+    <path
+        android:fillColor="#FF0066FF"
+        android:pathData="M54,34a20,20 0 1,0 0.1,0z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M35,52h38v4h-38z M52,35h4v38h-4z" />
+</vector>
