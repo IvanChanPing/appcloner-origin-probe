@@ -5,6 +5,7 @@ import android.accounts.Account;
 import android.accounts.AccountManager;
 import android.app.Activity;
 import android.app.ActivityManager;
+import android.app.Application;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -507,7 +508,7 @@ public class MainActivity extends Activity {
         put(o, "taskAffinity", () -> ai.taskAffinity);
         put(o, "theme", () -> ai.theme);
         put(o, "className", () -> ai.className);
-        put(o, "sharedUserId", () -> ai.sharedUserId);
+        put(o, "sharedUserId", () -> pm.getPackageInfo(pkg, 0).sharedUserId);
         put(o, "appFlagsHex", () -> Integer.toHexString(ai.flags));
         put(o, "allowBackupFlag", () -> (ai.flags & ApplicationInfo.FLAG_ALLOW_BACKUP) != 0);
         put(o, "debuggableFlag", () -> (ai.flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0);
